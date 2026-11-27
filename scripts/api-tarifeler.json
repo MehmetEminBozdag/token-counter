@@ -1,0 +1,1843 @@
+{
+  "aciklama": "Güncel API eşdeğeri; geçmiş fatura değildir. Normal çalışma ağsızdır. Tam model eşleşmesi, bilinmeyen fiyat None.",
+  "kaynaklar": [
+    "https://www-cdn.anthropic.com/files/4zrzovbb/website/3684c2faafb97418665782cea0001f439f74b1d2.pdf",
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2#pricing"
+  ],
+  "tarifeler": [
+    {
+      "model": "claude-fable-5-2",
+      "baslangic": "2026-11-09",
+      "girdi": 8,
+      "cikti": 40,
+      "onbellekYazma": 10,
+      "onbellekYazma1h": 16,
+      "onbellekOkuma": 0.2,
+      "hizCarpani": 2,
+      "dogrulama": "2026-11-11",
+      "kaynak": "https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2#pricing"
+    },
+    {
+      "model": "claude-opus-4-6",
+      "baslangic": "2026-05-27",
+      "bitis": "2026-10-31",
+      "girdi": 5,
+      "cikti": 25,
+      "onbellekYazma": 6.25,
+      "onbellekOkuma": 0.5,
+      "onbellekYazma1h": 10.0
+    },
+    {
+      "model": "claude-opus-4-5-20251101",
+      "baslangic": "2026-05-27",
+      "bitis": "2026-10-31",
+      "girdi": 5,
+      "cikti": 25,
+      "onbellekYazma": 6.25,
+      "onbellekOkuma": 0.5,
+      "onbellekYazma1h": 10.0
+    },
+    {
+      "model": "claude-sonnet-4-6",
+      "baslangic": "2026-05-27",
+      "bitis": "2026-10-31",
+      "girdi": 3,
+      "cikti": 15,
+      "onbellekYazma": 3.75,
+      "onbellekOkuma": 0.3,
+      "onbellekYazma1h": 6.0
+    },
+    {
+      "model": "claude-sonnet-4-5-20250929",
+      "baslangic": "2026-05-27",
+      "bitis": "2026-10-31",
+      "girdi": 3,
+      "cikti": 15,
+      "onbellekYazma": 3.75,
+      "onbellekOkuma": 0.3,
+      "onbellekYazma1h": 6.0
+    },
+    {
+      "model": "claude-haiku-4-5-20251001",
+      "baslangic": "2026-05-27",
+      "bitis": "2026-10-31",
+      "girdi": 1,
+      "cikti": 5,
+      "onbellekYazma": 1.25,
+      "onbellekOkuma": 0.1,
+      "onbellekYazma1h": 2.0
+    },
+    {
+      "model": "claude-opus-5-5",
+      "baslangic": "2026-10-30",
+      "bitis": "2026-10-31",
+      "girdi": 4,
+      "cikti": 20,
+      "onbellekYazma": 5,
+      "onbellekOkuma": 0.2,
+      "onbellekYazma1h": 8.0,
+      "hizCarpani": 2
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "baslangic": "2026-10-30",
+      "bitis": "2026-10-31",
+      "girdi": 2,
+      "cikti": 10,
+      "onbellekYazma": 2.5,
+      "onbellekOkuma": 0.1,
+      "onbellekYazma1h": 4.0
+    },
+    {
+      "model": "claude-opus-4-7",
+      "baslangic": "2026-05-27",
+      "bitis": "2026-10-31",
+      "girdi": 5,
+      "cikti": 25,
+      "onbellekYazma": 6.25,
+      "onbellekOkuma": 0.5,
+      "onbellekYazma1h": 10.0
+    },
+    {
+      "model": "claude-opus-4-8",
+      "baslangic": "2026-05-27",
+      "bitis": "2026-10-31",
+      "girdi": 5,
+      "cikti": 25,
+      "onbellekYazma": 6.25,
+      "onbellekOkuma": 0.5,
+      "onbellekYazma1h": 10.0,
+      "hizCarpani": 2
+    }
+  ],
+  "codexKaynak": "https://developers.openai.com/api/docs/pricing",
+  "codexDogrulama": "2026-11-03",
+  "codexAciklama": "Güncel standart API eşdeğeri; geçmiş fiyat iddiası yok. Uzun bağlam yalnız uzunBaglamKurallari içindeki tam model kimliklerine uygulanır. Abonelik faturası değil.",
+  "codexTarifeler": {
+    "gpt-6.1-sol": {
+      "girdi": 2,
+      "cikti": 10,
+      "onbellekYazma": 2.5,
+      "onbellekOkuma": 0.1,
+      "hizCarpani": 2
+    },
+    "gpt-6-sol": {
+      "girdi": 2,
+      "cikti": 10,
+      "onbellekYazma": 2.5,
+      "onbellekOkuma": 0.2,
+      "hizCarpani": 2
+    },
+    "gpt-5.6-sol": {
+      "girdi": 4,
+      "cikti": 20,
+      "onbellekYazma": 5,
+      "onbellekOkuma": 0.4,
+      "hizCarpani": 2
+    },
+    "gpt-6-astra": {
+      "girdi": 10,
+      "cikti": 50,
+      "onbellekYazma": 12.5,
+      "onbellekOkuma": 1,
+      "hizCarpani": 2
+    },
+    "gpt-6.1-terra": {
+      "girdi": 1,
+      "cikti": 5,
+      "onbellekYazma": 1.25,
+      "onbellekOkuma": 0.05,
+      "hizCarpani": 2
+    },
+    "gpt-6-luna": {
+      "girdi": 0.1,
+      "cikti": 0.5,
+      "onbellekYazma": 0.125,
+      "onbellekOkuma": 0.01,
+      "hizCarpani": 2
+    },
+    "gpt-5.6-terra": {
+      "girdi": 2,
+      "cikti": 12,
+      "onbellekYazma": 2.5,
+      "onbellekOkuma": 0.2,
+      "hizCarpani": 2
+    },
+    "gpt-5.5": {
+      "girdi": 5,
+      "cikti": 30,
+      "onbellekYazma": null,
+      "onbellekOkuma": 0.5,
+      "hizCarpani": 2
+    }
+  },
+  "dogrulama": "2026-11-03",
+  "fallbackTarifeler": {
+    "gpt-5.3-codex-spark": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.6-luna-pro": [
+      1e-06,
+      6e-06,
+      1.25e-06,
+      1e-07,
+      null
+    ],
+    "gpt-5.6-terra-pro": [
+      2.5e-06,
+      1.5e-05,
+      3.125e-06,
+      2.5e-07,
+      null
+    ],
+    "gpt-5.6-sol-pro": [
+      5e-06,
+      3e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-fable-latest": [
+      1e-05,
+      5e-05,
+      1.25e-05,
+      1e-06,
+      null
+    ],
+    "claude-opus-4.8-fast": [
+      1e-05,
+      5e-05,
+      1.25e-05,
+      1e-06,
+      null
+    ],
+    "claude-opus-4.8": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-opus-4.7-fast": [
+      3e-05,
+      0.00015,
+      3.75e-05,
+      3e-06,
+      null
+    ],
+    "gpt-chat-latest": [
+      5e-06,
+      3e-05,
+      null,
+      5e-07,
+      null
+    ],
+    "claude-haiku-latest": [
+      1e-06,
+      5e-06,
+      1.25e-06,
+      1e-07,
+      null
+    ],
+    "gpt-mini-latest": [
+      7.5e-07,
+      4.5e-06,
+      null,
+      7.5e-08,
+      null
+    ],
+    "claude-sonnet-latest": [
+      2e-06,
+      1e-05,
+      2.5e-06,
+      2e-07,
+      null
+    ],
+    "gpt-latest": [
+      5e-06,
+      3e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "gpt-5.4-image-2": [
+      8e-06,
+      1.5e-05,
+      null,
+      2e-06,
+      null
+    ],
+    "claude-opus-latest": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "gpt-5-image-mini": [
+      2.5e-06,
+      2e-06,
+      null,
+      2.5e-07,
+      null
+    ],
+    "gpt-5-image": [
+      1e-05,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "o4-mini-high": [
+      1.1e-06,
+      4.4e-06,
+      null,
+      2.75e-07,
+      null
+    ],
+    "gpt-3.5-turbo-0613": [
+      1e-06,
+      2e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-transcribe-diarize": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "claude-haiku-4-5-20251001": [
+      1e-06,
+      5e-06,
+      1.25e-06,
+      1e-07,
+      null
+    ],
+    "claude-haiku-4-5": [
+      1e-06,
+      5e-06,
+      1.25e-06,
+      1e-07,
+      null
+    ],
+    "claude-3-7-sonnet-20250219": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-3-haiku-20240307": [
+      2.5e-07,
+      1.25e-06,
+      3e-07,
+      3e-08,
+      null
+    ],
+    "claude-3-opus-20240229": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-4-opus-20250514": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-4-sonnet-20250514": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-sonnet-4-5": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-sonnet-4-5-20250929": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-sonnet-5": [
+      2e-06,
+      1e-05,
+      2.5e-06,
+      2e-07,
+      null
+    ],
+    "claude-sonnet-4-6": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-sonnet-4-5-20250929-v1:0": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-opus-4-1": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-opus-4-1-20250805": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-opus-4-20250514": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-opus-4-5-20251101": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-opus-4-5": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-opus-4-6": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      6
+    ],
+    "claude-opus-4-6-20260205": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      6
+    ],
+    "claude-opus-4-7": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      6
+    ],
+    "claude-opus-4-7-20260416": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      6
+    ],
+    "claude-fable-5": [
+      1e-05,
+      5e-05,
+      1.25e-05,
+      1e-06,
+      null
+    ],
+    "claude-opus-4-8": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      2
+    ],
+    "claude-sonnet-4-20250514": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "gpt-3.5-turbo": [
+      5e-07,
+      1.5e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-3.5-turbo-0125": [
+      5e-07,
+      1.5e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-3.5-turbo-1106": [
+      1e-06,
+      2e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-3.5-turbo-16k": [
+      3e-06,
+      4e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-3.5-turbo-instruct": [
+      1.5e-06,
+      2e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-3.5-turbo-instruct-0914": [
+      1.5e-06,
+      2e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-4": [
+      3e-05,
+      6e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-0125-preview": [
+      1e-05,
+      3e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-0314": [
+      3e-05,
+      6e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-0613": [
+      3e-05,
+      6e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-1106-preview": [
+      1e-05,
+      3e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-turbo": [
+      1e-05,
+      3e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-turbo-2024-04-09": [
+      1e-05,
+      3e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-turbo-preview": [
+      1e-05,
+      3e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4.1": [
+      2e-06,
+      8e-06,
+      null,
+      5e-07,
+      null
+    ],
+    "gpt-4.1-2025-04-14": [
+      2e-06,
+      8e-06,
+      null,
+      5e-07,
+      null
+    ],
+    "gpt-4.1-mini": [
+      4e-07,
+      1.6e-06,
+      null,
+      1e-07,
+      null
+    ],
+    "gpt-4.1-mini-2025-04-14": [
+      4e-07,
+      1.6e-06,
+      null,
+      1e-07,
+      null
+    ],
+    "gpt-4.1-nano": [
+      1e-07,
+      4e-07,
+      null,
+      2.5e-08,
+      null
+    ],
+    "gpt-4.1-nano-2025-04-14": [
+      1e-07,
+      4e-07,
+      null,
+      2.5e-08,
+      null
+    ],
+    "gpt-4o": [
+      2.5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-4o-2024-05-13": [
+      5e-06,
+      1.5e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-2024-08-06": [
+      2.5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-4o-2024-11-20": [
+      2.5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-4o-audio-preview": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-audio-preview-2024-12-17": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-audio-preview-2025-06-03": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-audio": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-audio-1.5": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-audio-2025-08-28": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-audio-mini": [
+      6e-07,
+      2.4e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-audio-mini-2025-10-06": [
+      6e-07,
+      2.4e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-audio-mini-2025-12-15": [
+      6e-07,
+      2.4e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-mini": [
+      1.5e-07,
+      6e-07,
+      null,
+      7.5e-08,
+      null
+    ],
+    "gpt-4o-mini-2024-07-18": [
+      1.5e-07,
+      6e-07,
+      null,
+      7.5e-08,
+      null
+    ],
+    "gpt-4o-mini-audio-preview": [
+      1.5e-07,
+      6e-07,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-mini-audio-preview-2024-12-17": [
+      1.5e-07,
+      6e-07,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-mini-realtime-preview": [
+      6e-07,
+      2.4e-06,
+      null,
+      3e-07,
+      null
+    ],
+    "gpt-4o-mini-realtime-preview-2024-12-17": [
+      6e-07,
+      2.4e-06,
+      null,
+      3e-07,
+      null
+    ],
+    "gpt-4o-mini-search-preview": [
+      1.5e-07,
+      6e-07,
+      null,
+      7.5e-08,
+      null
+    ],
+    "gpt-4o-mini-search-preview-2025-03-11": [
+      1.5e-07,
+      6e-07,
+      null,
+      7.5e-08,
+      null
+    ],
+    "gpt-4o-mini-transcribe": [
+      1.25e-06,
+      5e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-mini-tts": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-realtime-preview": [
+      5e-06,
+      2e-05,
+      null,
+      2.5e-06,
+      null
+    ],
+    "gpt-4o-realtime-preview-2024-12-17": [
+      5e-06,
+      2e-05,
+      null,
+      2.5e-06,
+      null
+    ],
+    "gpt-4o-realtime-preview-2025-06-03": [
+      5e-06,
+      2e-05,
+      null,
+      2.5e-06,
+      null
+    ],
+    "gpt-4o-search-preview": [
+      2.5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-4o-search-preview-2025-03-11": [
+      2.5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-4o-transcribe": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-image-1.5": [
+      5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-image-1.5-2025-12-16": [
+      5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-image-2": [
+      5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-image-2-2026-04-21": [
+      5e-06,
+      1e-05,
+      null,
+      1.25e-06,
+      null
+    ],
+    "gpt-5": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1-2025-11-13": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1-chat-latest": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.2": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.2-2025-12-11": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.2-chat-latest": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.3-chat-latest": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.2-pro": [
+      2.1e-05,
+      0.000168,
+      null,
+      null,
+      null
+    ],
+    "gpt-5.2-pro-2025-12-11": [
+      2.1e-05,
+      0.000168,
+      null,
+      null,
+      null
+    ],
+    "gpt-5.6": [
+      5e-06,
+      3e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "gpt-5.6-sol": [
+      5e-06,
+      3e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "gpt-5.6-terra": [
+      2.5e-06,
+      1.5e-05,
+      3.125e-06,
+      2.5e-07,
+      null
+    ],
+    "gpt-5.6-luna": [
+      1e-06,
+      6e-06,
+      1.25e-06,
+      1e-07,
+      null
+    ],
+    "gpt-5.5": [
+      5e-06,
+      3e-05,
+      null,
+      5e-07,
+      null
+    ],
+    "gpt-5.5-2026-04-23": [
+      5e-06,
+      3e-05,
+      null,
+      5e-07,
+      null
+    ],
+    "gpt-5.5-pro": [
+      3e-05,
+      0.00018,
+      null,
+      3e-06,
+      null
+    ],
+    "gpt-5.5-pro-2026-04-23": [
+      3e-05,
+      0.00018,
+      null,
+      3e-06,
+      null
+    ],
+    "gpt-5.4": [
+      2.5e-06,
+      1.5e-05,
+      null,
+      2.5e-07,
+      null
+    ],
+    "gpt-5.4-2026-03-05": [
+      2.5e-06,
+      1.5e-05,
+      null,
+      2.5e-07,
+      null
+    ],
+    "gpt-5.4-pro": [
+      3e-05,
+      0.00018,
+      null,
+      3e-06,
+      null
+    ],
+    "gpt-5.4-pro-2026-03-05": [
+      3e-05,
+      0.00018,
+      null,
+      3e-06,
+      null
+    ],
+    "gpt-5.4-mini": [
+      7.5e-07,
+      4.5e-06,
+      null,
+      7.5e-08,
+      null
+    ],
+    "gpt-5.4-mini-2026-03-17": [
+      7.5e-07,
+      4.5e-06,
+      null,
+      7.5e-08,
+      null
+    ],
+    "gpt-5.4-nano": [
+      2e-07,
+      1.25e-06,
+      null,
+      2e-08,
+      null
+    ],
+    "gpt-5.4-nano-2026-03-17": [
+      2e-07,
+      1.25e-06,
+      null,
+      2e-08,
+      null
+    ],
+    "gpt-5-pro": [
+      1.5e-05,
+      0.00012,
+      null,
+      null,
+      null
+    ],
+    "gpt-5-pro-2025-10-06": [
+      1.5e-05,
+      0.00012,
+      null,
+      null,
+      null
+    ],
+    "gpt-5-2025-08-07": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5-chat": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5-chat-latest": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5-codex": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1-codex": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1-codex-max": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1-codex-mini": [
+      2.5e-07,
+      2e-06,
+      null,
+      2.5e-08,
+      null
+    ],
+    "gpt-5.2-codex": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.3-codex": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5-mini": [
+      2.5e-07,
+      2e-06,
+      null,
+      2.5e-08,
+      null
+    ],
+    "gpt-5-mini-2025-08-07": [
+      2.5e-07,
+      2e-06,
+      null,
+      2.5e-08,
+      null
+    ],
+    "gpt-5-nano": [
+      5e-08,
+      4e-07,
+      null,
+      5e-09,
+      null
+    ],
+    "gpt-5-nano-2025-08-07": [
+      5e-08,
+      4e-07,
+      null,
+      5e-09,
+      null
+    ],
+    "gpt-realtime": [
+      4e-06,
+      1.6e-05,
+      null,
+      4e-07,
+      null
+    ],
+    "gpt-realtime-1.5": [
+      4e-06,
+      1.6e-05,
+      null,
+      4e-07,
+      null
+    ],
+    "gpt-realtime-2": [
+      4e-06,
+      1.6e-05,
+      null,
+      4e-07,
+      null
+    ],
+    "gpt-realtime-2.1": [
+      4e-06,
+      2.4e-05,
+      null,
+      4e-07,
+      null
+    ],
+    "gpt-realtime-2.1-mini": [
+      6e-07,
+      2.4e-06,
+      null,
+      6e-08,
+      null
+    ],
+    "gpt-realtime-mini": [
+      6e-07,
+      2.4e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-realtime-2025-08-28": [
+      4e-06,
+      1.6e-05,
+      null,
+      4e-07,
+      null
+    ],
+    "o1": [
+      1.5e-05,
+      6e-05,
+      null,
+      7.5e-06,
+      null
+    ],
+    "o1-2024-12-17": [
+      1.5e-05,
+      6e-05,
+      null,
+      7.5e-06,
+      null
+    ],
+    "o1-pro": [
+      0.00015,
+      0.0006,
+      null,
+      null,
+      null
+    ],
+    "o1-pro-2025-03-19": [
+      0.00015,
+      0.0006,
+      null,
+      null,
+      null
+    ],
+    "o3": [
+      2e-06,
+      8e-06,
+      null,
+      5e-07,
+      null
+    ],
+    "o3-2025-04-16": [
+      2e-06,
+      8e-06,
+      null,
+      5e-07,
+      null
+    ],
+    "o3-deep-research": [
+      1e-05,
+      4e-05,
+      null,
+      2.5e-06,
+      null
+    ],
+    "o3-deep-research-2025-06-26": [
+      1e-05,
+      4e-05,
+      null,
+      2.5e-06,
+      null
+    ],
+    "o3-mini": [
+      1.1e-06,
+      4.4e-06,
+      null,
+      5.5e-07,
+      null
+    ],
+    "o3-mini-2025-01-31": [
+      1.1e-06,
+      4.4e-06,
+      null,
+      5.5e-07,
+      null
+    ],
+    "o3-pro": [
+      2e-05,
+      8e-05,
+      null,
+      null,
+      null
+    ],
+    "o3-pro-2025-06-10": [
+      2e-05,
+      8e-05,
+      null,
+      null,
+      null
+    ],
+    "o4-mini": [
+      1.1e-06,
+      4.4e-06,
+      null,
+      2.75e-07,
+      null
+    ],
+    "o4-mini-2025-04-16": [
+      1.1e-06,
+      4.4e-06,
+      null,
+      2.75e-07,
+      null
+    ],
+    "o4-mini-deep-research": [
+      2e-06,
+      8e-06,
+      null,
+      5e-07,
+      null
+    ],
+    "o4-mini-deep-research-2025-06-26": [
+      2e-06,
+      8e-06,
+      null,
+      5e-07,
+      null
+    ],
+    "gpt-4o-mini-tts-2025-03-20": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-mini-tts-2025-12-15": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-mini-transcribe-2025-03-20": [
+      1.25e-06,
+      5e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-4o-mini-transcribe-2025-12-15": [
+      1.25e-06,
+      5e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-5-search-api": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5-search-api-2025-10-14": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-realtime-mini-2025-10-06": [
+      6e-07,
+      2.4e-06,
+      null,
+      6e-08,
+      null
+    ],
+    "gpt-realtime-mini-2025-12-15": [
+      6e-07,
+      2.4e-06,
+      null,
+      6e-08,
+      null
+    ],
+    "gpt-oss-120b": [
+      1.5e-07,
+      6e-07,
+      null,
+      null,
+      null
+    ],
+    "gpt-35-turbo": [
+      5e-07,
+      1.5e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-35-turbo-0125": [
+      5e-07,
+      1.5e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-35-turbo-1106": [
+      1e-06,
+      2e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-35-turbo-16k": [
+      3e-06,
+      4e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-35-turbo-16k-0613": [
+      3e-06,
+      4e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-35-turbo-instruct": [
+      1.5e-06,
+      2e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-35-turbo-instruct-0914": [
+      1.5e-06,
+      2e-06,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-32k": [
+      6e-05,
+      0.00012,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-32k-0613": [
+      6e-05,
+      0.00012,
+      null,
+      null,
+      null
+    ],
+    "gpt-4-turbo-vision-preview": [
+      1e-05,
+      3e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-4.5-preview": [
+      7.5e-05,
+      0.00015,
+      null,
+      3.75e-05,
+      null
+    ],
+    "gpt-audio-1.5-2026-02-23": [
+      2.5e-06,
+      1e-05,
+      null,
+      null,
+      null
+    ],
+    "gpt-realtime-1.5-2026-02-23": [
+      4e-06,
+      1.6e-05,
+      null,
+      4e-06,
+      null
+    ],
+    "gpt-4o-realtime-preview-2024-10-01": [
+      5e-06,
+      2e-05,
+      null,
+      2.5e-06,
+      null
+    ],
+    "gpt-5.1-chat-2025-11-13": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1-codex-2025-11-13": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.1-codex-mini-2025-11-13": [
+      2.5e-07,
+      2e-06,
+      null,
+      2.5e-08,
+      null
+    ],
+    "gpt-5.1-chat": [
+      1.25e-06,
+      1e-05,
+      null,
+      1.25e-07,
+      null
+    ],
+    "gpt-5.2-chat": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.2-chat-2025-12-11": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "gpt-5.3-chat": [
+      1.75e-06,
+      1.4e-05,
+      null,
+      1.75e-07,
+      null
+    ],
+    "o1-mini": [
+      1.21e-06,
+      4.84e-06,
+      null,
+      6.05e-07,
+      null
+    ],
+    "o1-mini-2024-09-12": [
+      1.1e-06,
+      4.4e-06,
+      null,
+      5.5e-07,
+      null
+    ],
+    "o1-preview": [
+      1.5e-05,
+      6e-05,
+      null,
+      7.5e-06,
+      null
+    ],
+    "o1-preview-2024-09-12": [
+      1.5e-05,
+      6e-05,
+      null,
+      7.5e-06,
+      null
+    ],
+    "gpt-oss-20b": [
+      7e-08,
+      3e-07,
+      null,
+      3.5e-08,
+      null
+    ],
+    "gpt-oss-20b-mxfp4-GGUF": [
+      0,
+      0,
+      null,
+      null,
+      null
+    ],
+    "gpt-oss-120b-mxfp-GGUF": [
+      0,
+      0,
+      null,
+      null,
+      null
+    ],
+    "gpt-oss:120b-cloud": [
+      0,
+      0,
+      null,
+      null,
+      null
+    ],
+    "gpt-oss:20b-cloud": [
+      0,
+      0,
+      null,
+      null,
+      null
+    ],
+    "claude-3-5-sonnet": [
+      3e-06,
+      1.5e-05,
+      null,
+      3e-07,
+      null
+    ],
+    "claude-3-5-haiku": [
+      1e-06,
+      5e-06,
+      null,
+      null,
+      null
+    ],
+    "claude-3-5-haiku@20241022": [
+      1e-06,
+      5e-06,
+      null,
+      null,
+      null
+    ],
+    "claude-haiku-4-5@20251001": [
+      1e-06,
+      5e-06,
+      1.25e-06,
+      1e-07,
+      null
+    ],
+    "claude-3-5-sonnet@20240620": [
+      3e-06,
+      1.5e-05,
+      null,
+      null,
+      null
+    ],
+    "claude-3-7-sonnet@20250219": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-3-haiku": [
+      2.5e-07,
+      1.25e-06,
+      null,
+      null,
+      null
+    ],
+    "claude-3-haiku@20240307": [
+      2.5e-07,
+      1.25e-06,
+      null,
+      null,
+      null
+    ],
+    "claude-3-opus": [
+      1.5e-05,
+      7.5e-05,
+      null,
+      null,
+      null
+    ],
+    "claude-3-opus@20240229": [
+      1.5e-05,
+      7.5e-05,
+      null,
+      null,
+      null
+    ],
+    "claude-3-sonnet": [
+      3e-06,
+      1.5e-05,
+      null,
+      null,
+      null
+    ],
+    "claude-3-sonnet@20240229": [
+      3e-06,
+      1.5e-05,
+      null,
+      null,
+      null
+    ],
+    "claude-opus-4": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-opus-4-1@20250805": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-opus-4-5@20251101": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-opus-4-6@default": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-opus-4-7@default": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-fable-5@default": [
+      1e-05,
+      5e-05,
+      1.25e-05,
+      1e-06,
+      null
+    ],
+    "claude-opus-4-8@default": [
+      5e-06,
+      2.5e-05,
+      6.25e-06,
+      5e-07,
+      null
+    ],
+    "claude-sonnet-4-5@20250929": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-opus-4@20250514": [
+      1.5e-05,
+      7.5e-05,
+      1.875e-05,
+      1.5e-06,
+      null
+    ],
+    "claude-sonnet-4": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-sonnet-4@20250514": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-sonnet-5@default": [
+      2e-06,
+      1e-05,
+      2.5e-06,
+      2e-07,
+      null
+    ],
+    "claude-sonnet-4-6@default": [
+      3e-06,
+      1.5e-05,
+      3.75e-06,
+      3e-07,
+      null
+    ],
+    "claude-4-sonnet": [
+      3e-06,
+      1.5e-05,
+      null,
+      3e-07,
+      null
+    ],
+    "claude-4-opus": [
+      5e-06,
+      2.5e-05,
+      null,
+      5e-07,
+      null
+    ],
+    "claude-3-7-sonnet": [
+      3e-06,
+      1.5e-05,
+      null,
+      3e-07,
+      null
+    ],
+    "claude-mythos-5": [
+      1e-05,
+      5e-05,
+      1.25e-05,
+      1e-06
+    ]
+  },
+  "fallbackKaynak": "getagentseal/codeburn v0.9.19 af291ae6216af08c2cf8890e79d370f8297187e2 (MIT); USD/token snapshot; yalnız tam model eşleşmesi",
+  "uzunBaglamKurallari": {
+    "gpt-6.1-sol": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-6-sol": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-5.6-sol": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-6-astra": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-6.1-terra": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-6-luna": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-5.6-terra": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-5.5": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-5.4": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-5.4-pro": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-5.5-pro": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    }
+  },
+  "uzunBaglamKaynak": {
+    "url": "https://developers.openai.com/api/docs/pricing",
+    "dogrulama": "2026-11-03",
+    "aciklama": "Resmi Standard pricing data tablosundaki tam model adlari. >272K inclusive input. Yalnız listedeki modeller; GPT öneki veya fallback kimliği tek başına uzun bağlam tarifesi kanıtı değildir."
+  }
+}

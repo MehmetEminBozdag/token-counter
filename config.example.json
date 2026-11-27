@@ -1,0 +1,6 @@
+{
+  "projectsRoot": "~/dev",
+  "renamedProjects": {
+    "old-folder-name": "new-project-name"
+  }
+}

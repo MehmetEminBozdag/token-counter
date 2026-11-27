@@ -1,0 +1,38 @@
+[package]
+name = "token-counter"
+version = "0.2.0"
+description = "Local-first AI coding usage and cost tracker (Claude Code, Codex)"
+license = "MIT"
+edition = "2021"
+rust-version = "1.90"
+
+[lib]
+name = "token_counter_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+# reading the local reset time out of "resets 2:40pm" / "try again at 5:24 AM" (auto-resume)
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+
+# macOS: close the menu-bar popover on clicks in other apps (a global mouse monitor; mouse events need no permission)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSEvent", "block2"] }
+block2 = "0.6.2"
+# notifications in Token Counter's own name (osascript's come from Script Editor, and clicking one opens it)
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSBundle", "NSError"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Token Counter",
+  "version": "0.2.0",
+  "identifier": "io.github.tokencounter.desktop",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Token Counter",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 960,
+        "minHeight": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg", "nsis"],
+    "category": "DeveloperTool",
+    "shortDescription": "Local AI coding usage and cost tracker",
+    "copyright": "MIT License",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "resources": {
+      "../../scripts/tokencounter.py": "core/scripts/tokencounter.py",
+      "../../scripts/sohbet-ozet.py": "core/scripts/sohbet-ozet.py",
+      "../../scripts/hat-analiz.py": "core/scripts/hat-analiz.py",
+      "../../scripts/api-tarifeler.json": "core/scripts/api-tarifeler.json",
+      "../../scripts/usage_ledger.py": "core/scripts/usage_ledger.py",
+      "../../scripts/pricing-snapshot.json": "core/scripts/pricing-snapshot.json",
+      "../../scripts/codeburn_import.py": "core/scripts/codeburn_import.py"
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
+  }
+}
