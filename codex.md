@@ -5,19 +5,28 @@
 
 Her zaman bu betikle (ham `codex exec` yazma):
 ```bash
-~/.claude/skills/orkestra/scripts/codex-lane.sh <model> <effort> <sandbox> <brif.md> <rapor.md> [dizin] [süre-sn]
-# ör: ... gpt-6.1-sol high workspace-write .orkestra/R/brif-C.md .orkestra/R/rapor-C.md ../repo-ork-C 2400
+~/.claude/skills/orkestra/scripts/codex-lane.sh <model> <effort> <sandbox> <brif.md> <rapor.md> [dizin] [süre-sn] [görsel.png …]
+# ör: ... gpt-6.2-sol high workspace-write .orkestra/R/brif-C.md .orkestra/R/rapor-C.md ../repo-ork-C 2400
 ```
 - Betik: `--ephemeral` (Codex uygulamasının sohbet listesinde görünmez, diske oturum yazmaz),
-  `< /dev/null`, MCP kapalı (config.toml'daki her sunucu `enabled=false` + `--disable plugins`; `-c mcp_servers={}`
-  tek başına hiçbirini kapatmaz), bildirim kapalı, `danger-full-access` reddedilir, varsayılan 1800 sn süre bekçisi.
+  `< /dev/null`, `config.toml` hiç yüklenmez (`--ignore-user-config`: MCP ve bildirim yok), eklenti ve uygulama
+  bağlayıcıları kapalı, hat alt ajan açamaz (`agents.enabled=false`), `danger-full-access` reddedilir, 1800 sn süre
+  bekçisi (Astra: varsayılan 900, en çok 1800).
+- CLI: ChatGPT uygulamasının kendi Codex'i (varsa), yoksa PATH'teki; `ORKESTRA_CODEX_BIN` ile sabitlenir. Başlamadan sürüm,
+  model, efor ve görsel desteği yerel listeden doğrulanır, `<rapor>.cli.json`'a yazılır. Devam turu aynı CLI, sürüm, model,
+  dizin ve araçlarla yapılır; değilse çıkış 7. Devam raporu başka dosyaya yazılacaksa `ORKESTRA_ONCEKI_RAPOR=<ilk rapor>` ver.
 - Brif/rapor/dizin yolları göreli verilebilir; betik çağrıldığı dizine göre mutlaklaştırır (`CODEX_DEVAM` lane
   dizinine `cd` eder). Boşluktan ibaret brif çıkış 1; günlükte "Handling empty user input" çıkış 3.
 - Keşif/inceleme: `read-only`, iz bırakmaz (varsayılan `--ephemeral`).
 - Yazma: `workspace-write` + kendi worktree'si + `CODEX_KALICI=1` (oturum kaydedilir, Codex uygulamasının
   listesinde görünür; kullanıcı onayladı). Çıktının son satırındaki `(oturum: <id>)`'yi sakla.
 - Bash'te `run_in_background` ile başlat; bitince bildirim gelir. Polling yapma.
-- Çıkış kodları: 0 tamam · 2 codex hata · 3 boş rapor · **5 Codex limiti doldu** · 124 süre aşımı.
+- Çıkış kodları: 0 tamam · 2 codex hata · 3 boş rapor · **5 Codex limiti doldu** · **6 başlatılmadı (kalan limit
+  bu hatta yetmiyor; ön kontrol)** · 7 başlatılmadı (CLI/model/efor/görsel uygun değil) · 124 süre aşımı · 130 iptal. Ön kontrolü yalnız kullanıcı "yine de başlat" derse
+  `CODEX_ONKONTROL=0` ile atla. İş boyu tahmini değiştirir: `CODEX_BOY=kucuk|orta|buyuk`.
+- Geçmiş: her hat `~/.claude/skills/orkestra/.orkestra/codex-gecmis.json`'a "tokens used" ve önce/sonra limitini yazar
+  (yalnız canlı okumalar oran öğretir; örtüşen hatlar tek ölçüm sayılır; o sırada başka bir Codex sohbeti çalıştıysa kota
+  farkı hatta yazılmaz; Astra'nın oranı ayrı tutulur). `codex-butce.py tahmin <model:effort>` gösterir.
   Çıkış 5 → aynı işi Codex'e tekrar verme; aşağıdaki devir kuralını uygula.
 - Başarı = çıkış 0 **ve** rapor dolu **ve** son satırda VERDICT. Codex'in özetine güvenme:
   diff'i reviewer'a okut, testi kendin (ya da reviewer) koştur.
@@ -55,6 +64,7 @@ KOŞU: LTspice, kicad-cli, Konnect, indirme, pdf2png ve parts işlerini doğruda
   arac=indir  url=https://…  cikti=ds/x.pdf     (izinli alan adları, ≤20 MB, pdf/html)
   arac=pdf2png  dosya=ds/x.pdf  sayfa=3-5  cikti=ds/x   (200 dpi PNG; görüntüyü kendin incele)
   arac=parts  komut=check|part|subs|search  mpn=<parça>
+  arac=medya  dosya=video/kayit.mp4  cikti=kanit/x  kare=0,1.25  [ses=0:15]   (manifest.json + PNG + WAV)
   arac=iptal  hedef=<ad>
 Bekle: until [ -f .orkestra-kosu/<ad>.sonuc ]; do sleep 10; cat .orkestra-kosu/<ad>.calisiyor 2>/dev/null; done
 Sonuç: rc=0 durum=tamam yalnız iş gerçekten bittiyse. LTspice: 124 sure_asimi · 125 raw_sinir · 130 iptal · 3 yarim
@@ -81,6 +91,9 @@ Sonuç: rc=0 durum=tamam yalnız iş gerçekten bittiyse. LTspice: 124 sure_asim
   izinli alana gitmeli. Brif kuralı: URL'ye kullanıcı/proje adı ya da proje verisi koyma.
 - **parts:** anahtarlar Codex'e geçmez. Lane'deki `tools/parts.py` ve `.venv-partuno` ancak şefin onayladığı haliyle çalışır:
   şef bir kez `python3 -I ~/.claude/skills/orkestra/scripts/kosu.py guven parts <proje-kökü>` (değişirse yeniden).
+- **medya:** ffprobe/ffmpeg sabit argümanla, lane içindeki tek dosyada çalışır: en çok 12 kare, 120 sn ses, 120 sn süre.
+  Dış yol, bağlantı, URL, oynatma listesi ve var olan çıktı klasörü reddedilir. `zamanSn` gerçekten alınan karenin zamanıdır.
+- **Araç izni:** `ORKESTRA_ARACLAR=medya,pdf2png` yalnız bu araçları açar, boş değer hiçbirini; `orkestra.py calistir` bunu `--arac`'tan kurar.
 - Güvenlik ilkesi: iş dosyası komut seçemez; lane'in yazabildiği hiçbir betik kum havuzu dışında onaysız çalışmaz.
 - `read-only` lane'de kuyruk yoktur. read-only lane boş geçici klasörde `workspace-write` çalışır (heredoc/TMPDIR için);
   proje yazılamaz, mutlak yolla okunur (KiCad kurulum kütüphaneleri ve `~/Documents/KiCad` dahil).

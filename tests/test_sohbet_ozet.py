@@ -23,6 +23,15 @@ class OzetTest(unittest.TestCase):
         p.write_text(''.join(json.dumps(x) + '\n' for x in rows))
         return str(p)
 
+    def test_codex_compressed_log_streams_lines(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            self.skipTest('Python 3.14 gerekli')
+        path = Path(self.tmp.name) / 'log.jsonl.zst'
+        path.write_bytes(zstd.compress('bir\niki\nüç'.encode()))
+        self.assertEqual(list(ozet.codex_satirlari(str(path))), ['bir\n', 'iki\n', 'üç'])
+
     def test_history_estimates_full_prompt_without_inventing_output(self):
         text = 'Türkçe uzun bir istem. ' * 100
         p = self.dosya([{'sessionId': 's', 'timestamp': 1780000000000,
@@ -57,6 +66,94 @@ class OzetTest(unittest.TestCase):
         self.assertEqual(s['effortler'], ['medium'])
         self.assertEqual(s['gorevler'][0]['effort'], 'medium')
         self.assertEqual(s['token']['toplam'], 120)
+
+    def test_claude_limit_excludes_queued_events_and_failed_resumes(self):
+        def event(at, kind, text='', **fields):
+            return dict(type=kind, timestamp='2026-12-14T' + at + 'Z', message={'content': text}, **fields)
+
+        rows = [
+            event('10:00:00', 'user', 'araştır'),
+            event('10:01:00', 'assistant', requestId='a'),
+            event('10:02:00', 'assistant', isApiErrorMessage=True, error='rate_limit'),
+            event('10:12:00', 'user', '<task-notification>hazır</task-notification>', promptSource='system'),
+            event('10:13:00', 'api-request'),
+            event('10:14:00', 'user', 'devam et'),
+            event('10:14:01', 'assistant', isApiErrorMessage=True, error='authentication_failed'),
+            event('11:59:57', 'queue-operation'),
+            event('12:00:00', 'user', 'tekrar dene'),
+            event('12:00:10', 'assistant', requestId='b'),
+        ]
+        s = ozet.ozetle(self.dosya(rows), set())
+        self.assertEqual([g['a'] for g in s['gorevler']], [120, 0, 10])
+        self.assertEqual((s['aktifMs'], s['takvimMs']), (130000, 7210000))
+
+    def test_claude_without_prompts_excludes_short_and_pending_limits(self):
+        def event(minute, **fields):
+            return dict(type='assistant', timestamp=f'2026-12-14T10:{minute:02d}:00Z', **fields)
+
+        hit = {'isApiErrorMessage': True, 'error': 'rate_limit'}
+        s = ozet.ozetle(self.dosya([
+            event(0, requestId='a'), event(1, **hit), event(3, requestId='b'), event(4, **hit),
+            {'type': 'queue-operation', 'timestamp': '2026-12-14T10:06:00Z'},
+        ]), set())
+        self.assertEqual((s['aktifMs'], s['takvimMs']), (120000, 360000))
+
+    def test_claude_agent_has_independent_limit_intervals(self):
+        def event(at, kind, **fields):
+            return dict(type=kind, timestamp='2026-12-14T' + at + 'Z', **fields)
+
+        p = self.dosya([
+            event('10:00:00', 'user', message={'content': 'araştır'}),
+            event('10:01:00', 'assistant', requestId='a'),
+            event('10:02:00', 'assistant', isApiErrorMessage=True, error='rate_limit'),
+            event('10:11:00', 'queue-operation'),
+        ])
+        agent = Path(p).with_suffix('') / 'subagents' / 'agent-1.jsonl'
+        agent.parent.mkdir(parents=True)
+        agent.write_text(''.join(json.dumps(row) + '\n' for row in [
+            event('10:01:00', 'user', message={'content': 'bak'}),
+            event('10:04:00', 'assistant', isApiErrorMessage=True, error='rate_limit'),
+            event('12:00:00', 'user', isMeta=True, message={'content': 'devam et'}),
+            event('12:00:15', 'assistant', requestId='b'),
+        ]))
+        s = ozet.ozetle(p, set())
+        g = s['gorevler'][0]
+        self.assertEqual((g['ao'], g['aj'][0]['a'], g['a']), (120, 195, 255))
+        self.assertEqual(g['ar'], [[g['b'], g['b'] + 240], [g['b'] + 7200, g['b'] + 7215]])
+
+    def test_codex_limit_gap_between_turns_is_wall_time_only(self):
+        rows = [{'type': 'session_meta', 'payload': {'id': 's', 'source': 'cli'}}]
+        for turn, hour in [('one', '00'), ('two', '11')]:
+            ts = '2026-12-14T' + hour + ':00:'
+            error = {'codex_error_info': 'usage_limit_exceeded'} if turn == 'one' else None
+            rows.extend([
+                {'timestamp': ts + '00Z', 'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': turn}},
+                {'timestamp': ts + '01Z', 'type': 'response_item',
+                 'payload': {'type': 'message', 'role': 'user', 'content': [{'text': 'devam et'}]}},
+                {'timestamp': ts + '05Z', 'type': 'token_usage_record',
+                 'payload': {'response_id': turn, 'usage': {'input_tokens': 100, 'output_tokens': 10}}},
+                {'timestamp': ts + '10Z', 'type': 'event_msg',
+                 'payload': {'type': 'task_complete', 'turn_id': turn, 'error': error}},
+            ])
+        s = ozet.codex_ozetle(self.dosya(rows), set(), {})[1]
+        self.assertEqual((s['aktifMs'], s['takvimMs']), (20000, 39610000))
+
+    def test_codex_automatic_resume_waits_for_first_model_activity(self):
+        def event(time, kind, **fields):
+            return {'timestamp': '2026-12-14T' + time + 'Z', 'type': kind, 'payload': fields}
+        rows = [
+            event('14:11:52', 'session_meta', id='s', source='cli'),
+            event('14:11:52', 'event_msg', type='task_started', turn_id='r'),
+            event('14:11:53', 'response_item', type='message', role='user', content=[{'text': ozet.CODEX_DEVAM_MESAJLARI[0]}]),
+            event('14:11:53', 'event_msg', type='item_completed', item={'type': 'UserMessage'}),
+            event('15:05:00', 'event_msg', type='item_completed', item={'type': 'Reasoning'}),
+            event('15:05:04', 'token_usage_record', response_id='r', usage={'input_tokens': 100, 'output_tokens': 10}),
+            event('15:06:00', 'event_msg', type='task_complete', turn_id='r'),
+        ]
+        s = ozet.codex_ozetle(self.dosya(rows), set(), {})[1]
+        self.assertEqual((s['aktifMs'], s['takvimMs'], s['token']['toplam']), (60000, 3248000, 110))
+        rows[2] = event('14:11:53', 'event_msg', type='user_message', message=ozet.CODEX_DEVAM_MESAJLARI[0])
+        self.assertEqual(ozet.codex_ozetle(self.dosya(rows), set(), {})[1]['aktifMs'], 60000)
 
     def test_codex_cumulative_baseline_advances_after_measured_last(self):
         rows = [

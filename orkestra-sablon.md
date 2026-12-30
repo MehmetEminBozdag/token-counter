@@ -19,7 +19,7 @@
 - <yol ya da konu>
 
 ## Kim okuyabilir
-Şef Claude her şeyi görebilir; bu tablo dış ajanları sınırlar.
+Claude şefken her şeyi görebilir; bu tablo dış ajanları sınırlar. Codex şefse "yalnız Claude" yolları ona da kapalıdır.
 | Yol | Erişim |
 |---|---|
 | <yol> | dış ajanlara açık (Codex + Antigravity) |

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Token Counter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "io.github.tokencounter.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -42,7 +42,8 @@
       "../../scripts/api-tarifeler.json": "core/scripts/api-tarifeler.json",
       "../../scripts/usage_ledger.py": "core/scripts/usage_ledger.py",
       "../../scripts/pricing-snapshot.json": "core/scripts/pricing-snapshot.json",
-      "../../scripts/codeburn_import.py": "core/scripts/codeburn_import.py"
+      "../../scripts/codeburn_import.py": "core/scripts/codeburn_import.py",
+      "../../scripts/backup_store.py": "core/scripts/backup_store.py"
     },
     "macOS": {
       "minimumSystemVersion": "11.0",

@@ -22,7 +22,7 @@ inputs_hash() {
       app/src-tauri/src app/src-tauri/Cargo.toml app/src-tauri/Cargo.lock app/src-tauri/tauri.conf.json \
       app/src-tauri/capabilities app/src-tauri/icons app/src-tauri/build.rs \
       scripts/tokencounter.py scripts/sohbet-ozet.py scripts/hat-analiz.py scripts/api-tarifeler.json \
-      scripts/usage_ledger.py scripts/pricing-snapshot.json scripts/codeburn_import.py
+      scripts/usage_ledger.py scripts/pricing-snapshot.json scripts/codeburn_import.py scripts/backup_store.py
     git ls-files -z --others --exclude-standard -- app/src app/src-tauri/src app/src-tauri/icons scripts; } |
     sort -z | while IFS= read -r -d '' f; do [ -f "$f" ] && printf '%s\0' "$f"; done |  # deleted, not yet committed
     xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-64

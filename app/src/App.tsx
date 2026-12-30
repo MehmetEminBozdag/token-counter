@@ -104,7 +104,8 @@ export function App() {
   const rows = useMemo(() => filterRows(all, range, tool), [all, range, tool])
 
   const ctx: Ctx | null = snap && built ? {
-    snap, sessions: built.sessions, all, rows, range, period, tool, focus, focusProject, busy, refresh,
+    // a session folded into the conversation that continues it opens that conversation
+    snap, sessions: built.sessions, all, rows, range, period, tool, focus: focus && (built.alias.get(focus) ?? focus), focusProject, busy, refresh,
     includeCompressed, setIncludeCompressed: setIncl,
     go: (s, f, p) => { setSection(s); setFocus(f ?? null); setFocusProject(p ?? null) },
     setLangAndRender: l => { setLang(l); setLangState(l) },

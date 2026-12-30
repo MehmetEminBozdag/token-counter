@@ -148,7 +148,18 @@ export interface OrkestraRecord {
   durum: string
   startedAt: string
   bitisAt?: string
+  /** For live records waitMs contains only completed waits. End records carry the final active duration. */
+  status?: 'running' | 'waiting' | 'queued' | 'blocked' | 'done' | 'failed'
+  waitStartedAt?: string | null
+  waitReason?: 'kuyruk' | 'arac' | 'limit' | 'onay' | null
+  waitMs?: number
+  wallMs?: number
   durationMs?: number
+  missing?: string[]
+  question?: string | null
+  lastStep?: string
+  steps?: string[]
+  evidence?: string[]
   exitCode?: number
   label?: string
   prompt?: string
@@ -169,7 +180,9 @@ export interface UsageSession { tool: Tool; project: string; title: string; star
   /** Headless run (claude -p / SDK, codex exec, agy CLI) started by this conversation's shell command. */
   parent?: string
   /** Active time from call times (Antigravity, which keeps no prompt times). */
-  activeMs?: number }
+  activeMs?: number
+  /** Claude sessions the app carried on in this one after compacting them (new session id, no copied lines). */
+  continues?: string[] }
 
 export interface Usage {
   method: string
@@ -195,16 +208,21 @@ export interface LiveSession {
   state: 'running' | 'waiting' | 'done' | 'idle'
   updatedMs: number
   endedMs: number | null
+  /** When the user last sent input (start of the current / last turn), ms; null when unknown. */
+  turnMs?: number | null
   waitingFor: string | null
   /** Can be opened in its own app (Claude desktop / Codex). */
   openable: boolean
   /** Read state from the owning app (Claude desktop focus / Codex read receipts); null when it has none. */
   appRead: boolean | null
-  /** The last turn stopped on the usage limit and nothing came after (times in ms). */
-  limit?: { atMs: number; resetsMs: number | null; text: string } | null
-  /** Auto-resume state of a stopped conversation (from the shell). status: waiting · running · done · retry ·
-   *  skipped (it continued by itself) · auth (CLI not signed in) · failed */
-  resume?: { mode: 'ask' | 'low' | 'always'; approved: boolean | null; dueMs: number | null; status: string; detail: string | null } | null
+  /** The last turn stopped on the usage limit (kind "limit") or on a lost connection ("net") and nothing came after (times in ms). */
+  limit?: { kind?: 'limit' | 'net'; atMs: number; resetsMs: number | null; text: string } | null
+  /** Auto-resume state of a stopped conversation (from the shell). status: waiting · running · done · manual (app chat, needs a message) · retry ·
+   *  skipped (it continued by itself) · auth (CLI not signed in) · failed · cancelled (by the user, this stop only; dueMs = when it would have been sent) */
+  resume?: { mode: 'ask' | 'low' | 'always'; approved: boolean | null; dueMs: number | null; status: string; detail: string | null
+    /** waits for the connection, not for a reset time */ net?: boolean } | null
+  /** The user approved this conversation (modes that ask): it continues by itself after every later stop too. */
+  autoResume?: boolean
   /** Runs it started (claude -p / codex exec), its working subagents and older copies of it; busy ones first. While
    *  one works the conversation itself shows as running. */
   subs?: LiveSub[]
@@ -233,4 +251,16 @@ export interface Snapshot {
   sessions: Session[]
   limits: Limit[]
   orkestra: { records: OrkestraRecord[] }
+  /** Backups of the call ledger and the conversation archive (absent from older cores). */
+  backups?: Record<'ledger' | 'archive', BackupInfo>
+}
+
+export interface BackupInfo {
+  count: number
+  bytes: number
+  latestAt: string | null
+  /** the backup used instead of a broken or missing file, this run */
+  restored: string | null
+  /** last backups before records went missing: kept until they are back */
+  turningPoints: { name: string; at: string; missing: number }[]
 }

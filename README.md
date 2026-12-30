@@ -31,7 +31,7 @@ Subscriptions hide what agentic coding actually costs. Token Counter reads the s
 write and turns them into an itemized bill: which model, which project, which conversation, which task, and the
 *API list-price equivalent* of every recorded call. Nothing leaves your machine.
 
-- **Private by design.** No account, no telemetry, no network requests, no HTTP server, no open port, no background
+- **Private by design.** No account, no telemetry, nothing sent anywhere, no HTTP server, no open port, no background
   service. It only reads local logs (`~/.claude`, `~/.codex`, `~/.gemini/antigravity*`).
 - **Numbers you can check.** Calls, tokens and cost follow [CodeBurn](https://github.com/getagentseal/codeburn)'s
   accounting rules (an independent re-implementation; CodeBurn is not needed). Unknown models are never counted as free.
@@ -75,9 +75,11 @@ The app lives in the menu bar (system tray on Windows). The popover shows your l
 - a blue dot when a turn finished and you have not looked at it yet.
 
 Running subagents and background runs are listed under the conversation that started them. Click a conversation to
-open it in its own app (Claude desktop, Codex). A second tab shows daily and weekly usage, trend, calendar and forecast.
+open it in its own app (Claude desktop, Codex). Notifications for "waiting for you" and "finished" can be switched off.
+On macOS, Token Counter also reopens the Claude desktop app when it closed itself for an update and did not come back
+(not when you quit it; can be switched off). A second tab shows daily and weekly usage, trend, calendar and forecast.
 
-### Continue after the usage limit
+### Continue after the usage limit or a lost connection
 
 When a Claude Code or Codex turn stops on the usage limit, Token Counter notices it, reads the reset time from the
 error, and can send *"continue where you left off"* to the same conversation once the limit resets, so a long task
@@ -85,6 +87,10 @@ started at night does not wait for you until morning.
 
 - Three modes: **ask** (notification, approve in the menu), **ask when low** (asks ahead for running tasks once the
   5-hour window passes 70/80/90 %), **always**.
+- A turn cut off by a **lost connection** continues once you are back online. While such a conversation waits, Token
+  Counter checks at most every 15–60 seconds whether the provider's address can be reached (a bare TCP connect, nothing
+  sent). This is its only network access.
+- An approval covers later stops of the same conversation; it shows as *auto-continue* next to the name.
 - Safe by default: nothing is sent if you continued the conversation yourself in the meantime, one message per stop,
   the permission mode is taken from the conversation and never raised. Commands run with a fixed argument list, no shell.
 - Codex threads continue inside the Codex app when it is installed, so you see the work there.
@@ -172,6 +178,8 @@ mkdir -p ~/.claude/skills/orkestra ~/.claude/agents
 cp -R SKILL.md codex.md agy.md hat-kayit.md kurulum.md orkestra-sablon.md scripts ~/.claude/skills/orkestra/
 cp agents/orkestra-*.md ~/.claude/agents/
 ```
+
+To start it from Codex as well: `cp -R codex-skill/orkestra ~/.codex/skills/` (then `$orkestra`).
 
 Then type `/orkestra` in Claude Code. Codex and Antigravity lanes need their CLIs (`codex`, `agy`).
 

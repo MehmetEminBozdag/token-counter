@@ -91,21 +91,73 @@ function stubSession(id: string, u: UsageSession): Session {
 
 export interface BuildOpts { includeCompressed: boolean }
 
+/** The Claude app carries a compacted conversation on under a new session id (`continues` in the ledger). The
+ *  earlier sessions fold into the latest one, which is the conversation the app opens: old id → that id. When two
+ *  sessions claim the same one (a later fork also names its ancestors), the earliest continuation wins. */
+export function continuations(sessions: Record<string, UsageSession>): Map<string, string> {
+  const claim = new Map<string, string>()
+  for (const [sid, m] of Object.entries(sessions)) {
+    for (const old of m.continues ?? []) {
+      if (old === sid) continue
+      const cur = claim.get(old)
+      if (!cur || (m.start || '') < (sessions[cur]?.start || '')) claim.set(old, sid)
+    }
+  }
+  const alias = new Map<string, string>()
+  for (const old of claim.keys()) {
+    let x = old
+    for (let i = 0; i < 32 && claim.has(x); i++) x = claim.get(x)!
+    if (x !== old && !claim.has(x)) alias.set(old, x)
+  }
+  return alias
+}
+
+/** One detail out of a conversation's sessions (oldest first): tasks in order, times summed, the latest's title. */
+function mergeDetails(parts: Session[]): Session {
+  const last = parts[parts.length - 1]
+  const start = parts.map(p => p.start).filter(Boolean).sort()[0] ?? last.start
+  const end = parts.map(p => p.end).filter(Boolean).sort().pop() ?? last.end
+  return {
+    ...last, start, end,
+    title: last.title || parts.find(p => p.title)?.title || '',
+    activeMs: parts.reduce((a, p) => a + (p.activeMs || 0), 0),
+    apiMs: parts.reduce((a, p) => a + (p.apiMs || 0), 0),
+    wallMs: Math.max(0, Date.parse(end) - Date.parse(start)) || last.wallMs,
+    messages: parts.reduce((a, p) => a + (p.messages || 0), 0),
+    tasks: parts.flatMap(p => p.tasks).sort((a, b) => (a.start ?? 0) - (b.start ?? 0)),
+    forkTasks: 0, // the history it repeats was dropped as copies; it is one conversation, not a fork
+  }
+}
+
 /** Ledger rows joined with the session details (title, tasks, analysis). Session totals are re-derived from the
  *  ledger so every view sums to the same CodeBurn-rule numbers. */
-export function buildRows(snap: Snapshot, opts: BuildOpts = { includeCompressed: true }): { rows: Row[]; sessions: Map<string, Session> } {
+export function buildRows(snap: Snapshot, opts: BuildOpts = { includeCompressed: true }):
+  { rows: Row[]; sessions: Map<string, Session>; alias: Map<string, string> } {
   const detail = new Map(snap.sessions.map(s => [s.id, s]))
   const sessions = new Map<string, Session>()
   const rows: Row[] = []
   const usage = snap.usage
-  if (!usage) return { rows, sessions }
+  if (!usage) return { rows, sessions, alias: new Map() }
+  const alias = continuations(usage.sessions)
+  const fold = (id: string | null | undefined) => (id ? alias.get(id) ?? id : null)
+  const members = new Map<string, string[]>() // conversation → its sessions, oldest first
+  for (const [old, root] of alias) members.set(root, [...(members.get(root) ?? [root]), old])
+  for (const [root, ids] of members) {
+    ids.sort((a, b) => (usage.sessions[a]?.start || '').localeCompare(usage.sessions[b]?.start || ''))
+    const parts = ids.map(id => detail.get(id)).filter((d): d is Session => !!d)
+    if (parts.length) detail.set(root, { ...mergeDetails(parts), id: root })
+  }
   for (const u of usage.rows) {
-    const [day, tool, model, project, sid, calls, input, output, cacheWrite, cacheRead, cost, unpriced, flag, branch] = u
+    const [day, tool, model, project, rawSid, calls, input, output, cacheWrite, cacheRead, cost, unpriced, flag, branch] = u
     if ((flag === 1 || flag === 2) && !opts.includeCompressed) continue
     if (flag === 3 && opts.includeCompressed) continue
+    const sid = fold(rawSid)!
     let s = sessions.get(sid)
     if (!s) {
-      const meta = usage.sessions[sid] ?? { tool, project, title: '', start: '', end: '' }
+      const own = usage.sessions[sid] ?? { tool, project, title: '', start: '', end: '' }
+      const fam = (members.get(sid) ?? []).map(id => usage.sessions[id]).filter(Boolean)
+      const meta = fam.length ? { ...own, start: fam.map(m => m.start).filter(Boolean).sort()[0] ?? own.start,
+        end: fam.map(m => m.end).filter(Boolean).sort().pop() ?? own.end } : own
       const d = detail.get(sid)
       s = d
         ? { ...d, tool, project: d.project || meta.project, title: d.title || meta.title, start: meta.start || d.start,
@@ -113,8 +165,8 @@ export function buildRows(snap: Snapshot, opts: BuildOpts = { includeCompressed:
             tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, total: 0 }, modelCosts: {} }
         : stubSession(sid, { ...meta, tool, project: meta.project || project })
       s.tokens ??= { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, total: 0 }
-      s.forkOf = meta.forkOf ?? null
-      s.parent = meta.parent ?? null
+      s.forkOf = fold(meta.forkOf) === sid ? null : fold(meta.forkOf)
+      s.parent = fold(meta.parent) === sid ? null : fold(meta.parent)
       if (!s.activeMs && meta.activeMs) s.activeMs = meta.activeMs
       sessions.set(sid, s)
     }
@@ -145,7 +197,7 @@ export function buildRows(snap: Snapshot, opts: BuildOpts = { includeCompressed:
       if (r) r.activeSec += t.activeSec
     }
   }
-  return { rows, sessions }
+  return { rows, sessions, alias }
 }
 
 export function filterRows(rows: Row[], range: Range, tool: ToolFilter): Row[] {
@@ -236,7 +288,7 @@ export function daily(rows: Row[], range: Range, familyOf: (model: string) => st
   return out
 }
 
-export interface Group { key: string; usd: number; tokens: number; requests: number; sessions: number; input: number;
+export interface Group { key: string; usd: number; tokens: number; requests: number; unpriced: number; sessions: number; input: number;
   output: number; cacheRead: number; cacheWrite: number; activeSec: number; lastTs: number }
 
 export function groupBy(rows: Row[], keyOf: (r: Row) => string): Group[] {
@@ -245,11 +297,12 @@ export function groupBy(rows: Row[], keyOf: (r: Row) => string): Group[] {
     const k = keyOf(r)
     let g = m.get(k)
     if (!g) {
-      g = { key: k, usd: 0, tokens: 0, requests: 0, sessions: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
+      g = { key: k, usd: 0, tokens: 0, requests: 0, unpriced: 0, sessions: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0,
         activeSec: 0, lastTs: 0, ses: new Set() }
       m.set(k, g)
     }
     g.usd += r.usd ?? 0; g.tokens += r.tokens; g.requests += r.requests; g.input += r.input; g.output += r.output
+    g.unpriced += r.unpriced
     g.cacheRead += r.cacheRead; g.cacheWrite += r.cacheWrite; g.activeSec += r.activeSec
     g.lastTs = Math.max(g.lastTs, r.ts)
     g.ses.add(r.session.id)
@@ -281,11 +334,13 @@ export function flows(rows: Row[], fromOf: (r: Row) => string, toOf: (r: Row) =>
 }
 
 /** Sessions touched by the filtered rows, newest first, with in-period cost. */
-export function sessionsIn(rows: Row[]): { session: Session; usd: number; tokens: number; lastTs: number }[] {
-  const m = new Map<string, { session: Session; usd: number; tokens: number; lastTs: number }>()
+export function sessionsIn(rows: Row[]) {
+  const m = new Map<string, { session: Session; usd: number; requests: number; unpriced: number; tokens: number; lastTs: number }>()
   for (const r of rows) {
-    const e = m.get(r.session.id) ?? { session: r.session, usd: 0, tokens: 0, lastTs: 0 }
+    const e = m.get(r.session.id) ?? { session: r.session, usd: 0, requests: 0, unpriced: 0, tokens: 0, lastTs: 0 }
     e.usd += r.usd ?? 0
+    e.requests += r.requests
+    e.unpriced += r.unpriced
     e.tokens += r.tokens
     e.lastTs = Math.max(e.lastTs, r.ts)
     m.set(r.session.id, e)
@@ -313,21 +368,27 @@ export function streak(rows: Row[], now = Date.now()): Streak {
 }
 
 /** Month-to-date spend and a linear projection to month end (honest: labelled as projection). */
-export function monthPace(rows: Row[], now = Date.now()): { mtd: number; projected: number; prevMonth: number /* same span */ } {
+export function monthPace(rows: Row[], now = Date.now()) {
   const d = new Date(now)
   const monthStart = new Date(d.getFullYear(), d.getMonth(), 1).getTime()
   const nextMonth = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime()
   const prevStart = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime()
   // Same elapsed span of the previous month, so a partial month is not compared with a full one.
   const prevCut = Math.min(monthStart, prevStart + (now - monthStart))
-  let mtd = 0, prev = 0
+  let mtd = 0, prev = 0, requests = 0, unpriced = 0, prevUnpriced = 0
   for (const r of rows) {
-    if (r.ts >= monthStart && r.ts < nextMonth) mtd += r.usd ?? 0
-    else if (r.ts >= prevStart && r.ts < prevCut) prev += r.usd ?? 0
+    if (r.ts >= monthStart && r.ts < nextMonth) {
+      mtd += r.usd ?? 0
+      requests += r.requests
+      unpriced += r.unpriced
+    } else if (r.ts >= prevStart && r.ts < prevCut) {
+      prev += r.usd ?? 0
+      prevUnpriced += r.unpriced
+    }
   }
   const elapsed = Math.max(1, (now - monthStart) / DAY)
   const total = (nextMonth - monthStart) / DAY
-  return { mtd, projected: (mtd / elapsed) * total, prevMonth: prev }
+  return { mtd, current: { usd: mtd, requests, unpriced }, projected: (mtd / elapsed) * total, prevMonth: prev, prevUnpriced }
 }
 
 export interface WasteGroup { id: string; title: string; fix: string; level: string; sessions: number; tokens: number;

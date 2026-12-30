@@ -1,12 +1,25 @@
 import { getLang } from './i18n'
 
 const locale = () => (getLang() === 'tr' ? 'tr-TR' : 'en-US')
+const currency = new Map<string, Intl.NumberFormat>()
 
 export function usd(v: number | null | undefined, digits?: number): string {
   if (v == null || !Number.isFinite(v)) return '—'
   const d = digits ?? (Math.abs(v) >= 10000 ? 0 : 2)
-  return new Intl.NumberFormat(locale(), { style: 'currency', currency: 'USD', minimumFractionDigits: d,
-    maximumFractionDigits: d }).format(v)
+  const key = locale() + d
+  let fmt = currency.get(key)
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(locale(), { style: 'currency', currency: 'USD', minimumFractionDigits: d, maximumFractionDigits: d })
+    currency.set(key, fmt)
+  }
+  return fmt.format(v)
+}
+
+/** Ledger costs exclude calls without prices. Zero is meaningful only when the price is known. */
+export function usageCost(cost: { usd: number; requests: number; unpriced: number } | undefined): string {
+  if (!cost?.unpriced) return usd(cost?.usd ?? 0)
+  if (cost.unpriced >= cost.requests && !cost.usd) return '—'
+  return '≥' + usd(cost.usd)
 }
 
 export function compact(v: number | null | undefined): string {
@@ -31,8 +44,9 @@ export function pct(v: number | null | undefined, digits = 0): string {
 export function duration(sec: number | null | undefined): string {
   if (sec == null || !Number.isFinite(sec) || sec <= 0) return '—'
   const tr = getLang() === 'tr'
-  const h = Math.floor(sec / 3600)
-  const m = Math.round((sec % 3600) / 60)
+  const minutes = Math.round(sec / 60)
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
   if (h >= 1) return tr ? `${h} sa ${m} dk` : `${h}h ${m}m`
   if (m >= 1) return tr ? `${m} dk` : `${m}m`
   return tr ? `${Math.round(sec)} sn` : `${Math.round(sec)}s`
@@ -57,6 +71,24 @@ export function dateShort(ms: number): string {
 
 export function dateTime(ms: number): string {
   return new Date(ms).toLocaleString(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** Running clock: "5:13", "1:02:09". */
+export function clock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec))
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60
+  const p = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${p(m)}:${p(r)}` : `${m}:${p(r)}`
+}
+
+/** How long a finished turn worked, in words: "1 saat 5 dakika", "5 dakika", "40 saniye". */
+export function spanWords(sec: number): string {
+  const s = Math.max(0, Math.round(sec))
+  const tr = getLang() === 'tr'
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60)
+  if (h > 0) return tr ? `${h} saat${m ? ` ${m} dakika` : ''}` : `${h} h${m ? ` ${m} min` : ''}`
+  if (m > 0) return tr ? `${m} dakika` : `${m} min`
+  return tr ? `${s} saniye` : `${s} s`
 }
 
 export function ago(ms: number, now = Date.now()): string {

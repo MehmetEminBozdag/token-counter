@@ -10,7 +10,8 @@ Codex tarafı (lane dizininde; ayrıntı codex.md "Koşu kuyruğu"):
     until [ -f .orkestra-kosu/devre.sonuc ]; do sleep 5; cat .orkestra-kosu/devre.calisiyor 2>/dev/null; done
     cat .orkestra-kosu/devre.sonuc          # rc=… durum=tamam|yarim|sure_asimi|raw_sinir|iptal|red|hata
 
-Araçlar: ltspice · kicad-cli · konnect · indir · pdf2png · parts · iptal.
+Araçlar: ltspice · kicad-cli · konnect · indir · pdf2png · parts · medya · iptal.
+ORKESTRA_ARACLAR tanımlıysa yalnız virgülle ayrılmış listedeki araçlar kullanılabilir.
 Güvenlik: iş dosyası komut seçemez. Yalnız lane dışındaki sabit araçlar çalışır (paketteki Wine, kicad-cli, Konnect
 ikilisi, pdftoppm, urllib); lane içindeki betik ancak şefin `guven` ile özetini kaydettiği haliyle çalışır (parts).
 Yazılan her yol lane dizininin içindedir (gerçek yol); tek istisna Konnect create_footprint'in kullanıcının global
@@ -21,12 +22,16 @@ Kullanım: kosu.py serve <lane> <izlenen-pid> · kosu.py once <lane> · kosu.py 
           kosu.py guven parts <proje-kökü> (şef, bir kez; venv ya da parts.py değişince yeniden)
 """
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -93,11 +98,23 @@ def ic_yol(kok, goreli, var_olmali=True):
 
 def oku_is(yol):
     is_ = {}
-    with open(yol, encoding='utf-8', errors='replace') as f:
-        for satir in f.read(8192).splitlines():
-            if '=' in satir:
-                k, v = satir.split('=', 1)
-                is_[k.strip()] = v.strip()
+    try:
+        bayrak = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        ust = os.open(os.path.dirname(yol), bayrak)
+        try:
+            fd = os.open(os.path.basename(yol), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=ust)
+        finally:
+            os.close(ust)
+        with os.fdopen(fd, encoding='utf-8', errors='replace') as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 8192:
+                return {}
+            for satir in f.read(8192).splitlines():
+                if '=' in satir:
+                    k, v = satir.split('=', 1)
+                    is_[k.strip()] = v.strip()
+    except OSError:
+        return {}
     return is_
 
 
@@ -292,13 +309,91 @@ def ltspice(f, sure, raw_mb=RAW_UST_MB, kok=None, ad=None, calisiyor=None, ascii
 
 
 def _yaz(yol, metin):
-    gecici = yol + '.tmp'
+    gecici = '.kosu-' + os.urandom(12).hex()
     try:
-        with open(gecici, 'w', encoding='utf-8') as f:
-            f.write(metin)
-        os.replace(gecici, yol)
+        ust = os.open(os.path.dirname(yol), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fd = os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=ust)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(metin)
+            os.replace(gecici, os.path.basename(yol), src_dir_fd=ust, dst_dir_fd=ust)
+        finally:
+            os.close(ust)
     except OSError:
         pass
+
+
+def lane_yaz(kok, hedef, kaynak):
+    """Lane dışında üretilmiş dosyayı (bayt ya da yol) lane'e koyar: klasörler tek tek, bağ izlenmeden açılır ve dosya
+    açık klasör üzerinden adlandırılır. Denetimden sonra araya konan bağ (klasör ya da dosya) lane dışına yazdıramaz."""
+    parca = os.path.relpath(hedef, kok).split(os.sep)
+    if parca[0] in ('..', '.') or os.path.isabs(parca[0]):
+        raise OSError('hedef lane dışında')
+    bayrak = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    ust = os.open(kok, bayrak)
+    try:
+        for p in parca[:-1]:
+            try:
+                alt = os.open(p, bayrak, dir_fd=ust)
+            except FileNotFoundError:
+                os.mkdir(p, 0o755, dir_fd=ust)
+                alt = os.open(p, bayrak, dir_fd=ust)
+            os.close(ust)
+            ust = alt
+        gecici = '.kosu-' + os.urandom(12).hex()
+        fd = os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=ust)
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                if isinstance(kaynak, bytes):
+                    f.write(kaynak)
+                else:
+                    with open(kaynak, 'rb') as k:
+                        shutil.copyfileobj(k, f, 1 << 20)
+            os.replace(gecici, parca[-1], src_dir_fd=ust, dst_dir_fd=ust)
+        except BaseException:
+            try:
+                os.unlink(gecici, dir_fd=ust)
+            except OSError:
+                pass
+            raise
+    finally:
+        os.close(ust)
+
+
+def lane_tasi(kok, hedef, uretilen):
+    """Geçici klasördeki dosya ya da klasörü (yalnız normal dosyalar) lane'deki hedefe koyar; yazılanları döner."""
+    if os.path.isfile(uretilen) and not os.path.islink(uretilen):
+        lane_yaz(kok, hedef, uretilen)
+        return [hedef]
+    yazilan = []
+    for d, _, dosyalar in os.walk(uretilen):
+        for ad in sorted(dosyalar):
+            p = os.path.join(d, ad)
+            if os.path.isfile(p) and not os.path.islink(p):
+                yazilan.append(os.path.join(hedef, os.path.relpath(p, uretilen)))
+                lane_yaz(kok, yazilan[-1], p)
+    return yazilan
+
+
+_LT_YAZAN = re.compile(r'\.(?:wave|savebias|write)\s+(?:"([^"]*)"|(\S+))', re.I)
+
+
+def lt_yazma_reddi(f):
+    """LTspice'ın yazacağı yerler lane'de mi: yanındaki .raw/.log bağ olamaz, .wave/.savebias/.write yalnız düz dosya adı alır."""
+    kok = os.path.splitext(f)[0]
+    for uz in ('.raw', '.op.raw', '.log', '.net'):
+        if os.path.islink(kok + uz):
+            return 'çıktı dosyası sembolik bağ: ' + os.path.basename(kok + uz)
+    try:
+        with open(f, 'rb') as fh:
+            ham = fh.read(16 * 1024 * 1024).replace(b'\0', b'')   # .asc UTF-16 olabilir
+    except OSError as e:
+        return 'dosya okunamadı: %s' % e
+    for m in _LT_YAZAN.finditer(ham.decode('latin-1')):
+        ad = m.group(1) if m.group(1) is not None else m.group(2)
+        if re.search(r'[:/\\]', ad) or '..' in ad or os.path.islink(os.path.join(os.path.dirname(f), ad)):
+            return 'devre lane dışına yazabilir (yalnız düz dosya adı olur): ' + m.group(0)[:80]
+    return None
 
 
 # ── Konnect (KiCad MCP) ─────────────────────────────────────────────────────────────────────────────────────
@@ -522,8 +617,10 @@ def indir(kok, is_):
         return sonuc(2, 'red', 'dosya 20 MB sınırını aşıyor')
     if tip == 'application/octet-stream' and not veri.startswith(b'%PDF'):
         return sonuc(2, 'red', 'octet-stream yalnız PDF ise kabul edilir')
-    with open(cik, 'wb') as fh:
-        fh.write(veri)
+    try:
+        lane_yaz(kok, cik, veri)
+    except OSError as e:
+        return sonuc(2, 'red', 'cikti= yazılamadı (klasör değişmiş ya da bağ): %s' % e)
     return sonuc(0, 'tamam', 'cikti=%s (%s, %d KB)' % (os.path.relpath(cik, kok), tip, len(veri) // 1024))
 
 
@@ -539,8 +636,13 @@ def pdf2png(kok, is_):
         return sonuc(2, 'red', 'sayfa= 3 ya da 2-5 biçiminde')
     if not (1 <= ilk <= son <= ilk + 19):
         return sonuc(2, 'red', 'en çok 20 sayfa')
-    rc, out = calistir([PDFTOPPM, '-r', '200', '-png', '-f', str(ilk), '-l', str(son), f, cik], kok, dict(os.environ), 120)
-    pngs = sorted(p for p in os.listdir(os.path.dirname(cik)) if p.startswith(os.path.basename(cik)) and p.endswith('.png'))
+    with tempfile.TemporaryDirectory(prefix='kosu-') as g:   # araç lane'e yazmaz: önceden konmuş bağ izlenirdi
+        rc, out = calistir([PDFTOPPM, '-r', '200', '-png', '-f', str(ilk), '-l', str(son), f,
+                            os.path.join(g, os.path.basename(cik))], kok, dict(os.environ), 120)
+        try:
+            pngs = sorted(os.path.basename(p) for p in lane_tasi(kok, os.path.dirname(cik), g) if p.endswith('.png'))
+        except OSError as e:
+            return sonuc(2, 'red', 'cikti= yazılamadı (klasör değişmiş ya da bağ): %s' % e)
     return sonuc(rc, 'tamam' if rc == 0 else 'hata', 'png=' + ', '.join(os.path.join(os.path.relpath(os.path.dirname(cik), kok), p) for p in pngs[:20]),
                  out.strip().splitlines()[-4:])
 
@@ -613,6 +715,16 @@ def parts(kok, is_):
 
 def isle(kok, ad, is_, calisiyor=None):
     arac = is_.get('arac', '')
+    izin = os.environ.get('ORKESTRA_ARACLAR')
+    if izin is not None and arac not in {s.strip() for s in izin.split(',') if s.strip()}:
+        return sonuc(2, 'red', 'bu görevde araca izin yok: ' + arac)
+    if arac == 'medya':
+        # -I altında çalışma klasörünün betiklerini import etme.
+        yol = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'medya.py')
+        spec = importlib.util.spec_from_file_location('orkestra_medya', yol)
+        medya = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(medya)
+        return sonuc(*medya.sonuc(kok, is_))
     if arac == 'ltspice':
         f = ic_yol(kok, is_.get('dosya'))
         if not f or not os.path.isfile(f) or not re.search(r'\.(cir|net|asc|sp)$', f, re.I):
@@ -621,6 +733,9 @@ def isle(kok, ad, is_, calisiyor=None):
             raw_mb = max(10, min(2000, int(is_.get('raw_mb') or RAW_UST_MB)))
         except ValueError:
             raw_mb = RAW_UST_MB
+        neden = lt_yazma_reddi(f)
+        if neden:
+            return sonuc(2, 'red', neden)
         return ltspice(f, sure_al(is_), raw_mb, kok, ad, calisiyor, is_.get('ascii') in ('1', 'evet', 'true'))
     if arac == 'kicad-cli':
         komut = ' '.join(is_.get('komut', '').split())
@@ -632,7 +747,16 @@ def isle(kok, ad, is_, calisiyor=None):
             return sonuc(2, 'red', 'dosya/cikti lane dizininin içinde olmalı (cikti klasörü var olmalı)')
         if not os.path.isfile(KICAD_CLI):
             return sonuc(127, 'hata', 'kicad-cli bulunamadı: ' + KICAD_CLI)
-        rc, out = calistir([KICAD_CLI] + KICAD[komut] + ['--output', cik, f], kok, dict(os.environ), sure_al(is_))
+        with tempfile.TemporaryDirectory(prefix='kosu-') as g:   # kicad-cli lane'e doğrudan yazmaz
+            ara = os.path.join(g, os.path.basename(cik))
+            if os.path.isdir(cik):
+                os.mkdir(ara)
+            rc, out = calistir([KICAD_CLI] + KICAD[komut] + ['--output', ara, f], kok, dict(os.environ), sure_al(is_))
+            try:
+                if os.path.exists(ara):
+                    lane_tasi(kok, cik, ara)
+            except OSError as e:
+                return sonuc(2, 'red', 'cikti= yazılamadı (klasör değişmiş ya da bağ): %s' % e)
         return sonuc(rc, 'tamam' if rc == 0 else 'hata', 'cikti=' + os.path.relpath(cik, kok), out.strip().splitlines()[-8:])
     if arac == 'konnect':
         return konnect(kok, ad, is_)
@@ -642,7 +766,7 @@ def isle(kok, ad, is_, calisiyor=None):
         return pdf2png(kok, is_)
     if arac == 'parts':
         return parts(kok, is_)
-    return sonuc(2, 'red', 'bilinmeyen arac: %r (ltspice | kicad-cli | konnect | indir | pdf2png | parts | iptal)' % arac)
+    return sonuc(2, 'red', 'bilinmeyen arac: %r (ltspice | kicad-cli | konnect | indir | pdf2png | parts | medya | iptal)' % arac)
 
 
 def yaz_sonuc(yol, s, gecen):
@@ -653,7 +777,7 @@ def yaz_sonuc(yol, s, gecen):
 
 def once(kok):
     q = os.path.join(kok, KUYRUK)
-    if not os.path.isdir(q):
+    if os.path.islink(q) or not os.path.isdir(q):
         return 0
     n = 0
     isler = sorted(i for i in os.listdir(q) if i.endswith('.job'))
@@ -692,7 +816,12 @@ def once(kok):
             s = sonuc(1, 'hata', 'kuyruk hatası: %s' % e)
         yaz_sonuc(sonuc_yol, s, time.time() - bas)
         try:
-            os.remove(calisiyor)
+            # Çalışma sırasında kuyruğun yerine bağlantı konduysa dışarıdan dosya silme.
+            ust = os.open(q, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.unlink(os.path.basename(calisiyor), dir_fd=ust)
+            finally:
+                os.close(ust)
         except OSError:
             pass
         n += 1

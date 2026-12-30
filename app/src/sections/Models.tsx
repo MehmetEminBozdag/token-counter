@@ -3,7 +3,7 @@ import { useApp } from '../App'
 import { Panel, Seg } from '../components/ui'
 import { DataTable, type Col } from '../components/table'
 import { cacheHitRate, groupBy, modelEfficiency, sessionsIn, totals, type Group } from '../lib/aggregate'
-import { compact, int, pct, usd } from '../lib/format'
+import { compact, int, pct, usageCost, usd } from '../lib/format'
 import { t } from '../lib/i18n'
 import { familyOf, modelLabel } from '../lib/models'
 import { ProjectName } from './Sessions'
@@ -18,7 +18,7 @@ export function Models() {
   const eff = useMemo(() => modelEfficiency(sessionsIn(rows).map(s => s.session)), [rows])
   const items = useMemo<Item[]>(() => {
     const subOf = (r: (typeof rows)[number]) => (by === 'effort' ? r.session.efforts[0] ?? '—' : by === 'project' ? r.session.project || '—' : '')
-    return groupBy(rows, r => r.model + '\u0000' + subOf(r)).filter(g => g.tokens > 0 || g.usd > 0).map(g => {
+    return groupBy(rows, r => r.model + '\u0000' + subOf(r)).filter(g => g.tokens > 0 || g.usd > 0 || g.unpriced > 0).map(g => {
       const [model, sub] = g.key.split('\u0000')
       const e = by === 'model' ? eff.get(model) : undefined
       return { key: g.key, model, sub, g, oneShot: e && e.editTurns ? e.oneShotTurns / e.editTurns : null,
@@ -42,9 +42,10 @@ export function Models() {
       { id: 'cacheWrite', label: t('cacheWrite'), kind: 'num', value: x => x.g.cacheWrite, render: x => compact(x.g.cacheWrite), fmt: compact },
       { id: 'cacheRead', label: t('cacheRead'), kind: 'num', value: x => x.g.cacheRead, render: x => compact(x.g.cacheRead), fmt: compact },
       { id: 'hit', label: t('cacheHit'), kind: 'num', value: x => cacheHitRate(x.g), render: x => pct(cacheHitRate(x.g)), fmt: v => pct(v) },
-      { id: 'usd', label: t('cost'), kind: 'num', value: x => x.g.usd, render: x => usd(x.g.usd), fmt: v => usd(v) },
-      { id: 'per', label: t('mo.costPerCall'), kind: 'num', value: x => (x.g.requests ? x.g.usd / x.g.requests : null),
-        render: x => <span className="dim">{x.g.requests ? usd(x.g.usd / x.g.requests, 3) : '—'}</span>, fmt: v => usd(v, 3) },
+      { id: 'usd', label: t('cost'), kind: 'num', value: x => x.g.unpriced && x.g.unpriced === x.g.requests ? null : x.g.usd,
+        render: x => usageCost(x.g), fmt: v => usd(v) },
+      { id: 'per', label: t('mo.costPerCall'), kind: 'num', value: x => (x.g.requests && !x.g.unpriced ? x.g.usd / x.g.requests : null),
+        render: x => <span className="dim">{x.g.requests && !x.g.unpriced ? usd(x.g.usd / x.g.requests, 3) : '—'}</span>, fmt: v => usd(v, 3) },
     )
     if (by === 'model') c.push({ id: 'oneShot', label: t('ov.oneShot'), kind: 'num', value: x => x.oneShot,
       render: x => <span title={x.oneShotNote}>{x.oneShot == null ? '—' : pct(x.oneShot)}</span> })
@@ -59,7 +60,7 @@ export function Models() {
         ]} />
         <span className="note">{t('apiEq.note')}</span>
       </div>
-      <Panel flush title={t('mo.count', { n: nModels })} right={<span>{usd(tot.usd)}</span>}>
+      <Panel flush title={t('mo.count', { n: nModels })} right={<span>{usageCost(tot)}</span>}>
         <div className="tbl-wrap">
           <DataTable key={by} rows={items} cols={cols} rowKey={x => x.key} initialSort={{ id: 'usd', dir: 'desc' }} />
         </div>

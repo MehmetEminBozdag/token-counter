@@ -7,6 +7,63 @@
   ],
   "tarifeler": [
     {
+      "model": "claude-opus-5-6",
+      "baslangic": "2026-12-21",
+      "girdi": 4,
+      "cikti": 20,
+      "onbellekYazma": 5,
+      "onbellekYazma1h": 8,
+      "onbellekOkuma": 0.2,
+      "hizCarpani": 2,
+      "dogrulama": "2026-12-24",
+      "kaynak": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "model": "claude-sonnet-5-6",
+      "baslangic": "2026-12-21",
+      "girdi": 2,
+      "cikti": 10,
+      "onbellekYazma": 2.5,
+      "onbellekYazma1h": 4,
+      "onbellekOkuma": 0.1,
+      "dogrulama": "2026-12-24",
+      "kaynak": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "baslangic": "2026-10-30",
+      "girdi": 0.1,
+      "cikti": 0.5,
+      "onbellekYazma": 0.125,
+      "onbellekYazma1h": 0.2,
+      "onbellekOkuma": 0.01,
+      "dogrulama": "2026-12-24",
+      "kaynak": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "model": "claude-opus-5",
+      "baslangic": "2026-10-30",
+      "girdi": 5,
+      "cikti": 25,
+      "onbellekYazma": 6.25,
+      "onbellekYazma1h": 10,
+      "onbellekOkuma": 0.5,
+      "hizCarpani": 2,
+      "dogrulama": "2026-12-24",
+      "kaynak": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "model": "claude-fable-5-1",
+      "baslangic": "2026-10-30",
+      "girdi": 10,
+      "cikti": 50,
+      "onbellekYazma": 12.5,
+      "onbellekYazma1h": 20,
+      "onbellekOkuma": 0.25,
+      "dogrulama": "2026-12-24",
+      "kaynak": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
       "model": "claude-fable-5-2",
       "baslangic": "2026-11-09",
       "girdi": 8,
@@ -112,7 +169,7 @@
     }
   ],
   "codexKaynak": "https://developers.openai.com/api/docs/pricing",
-  "codexDogrulama": "2026-11-03",
+  "codexDogrulama": "2026-12-14",
   "codexAciklama": "Güncel standart API eşdeğeri; geçmiş fiyat iddiası yok. Uzun bağlam yalnız uzunBaglamKurallari içindeki tam model kimliklerine uygulanır. Abonelik faturası değil.",
   "codexTarifeler": {
     "gpt-6.1-sol": {
@@ -170,9 +227,32 @@
       "onbellekYazma": null,
       "onbellekOkuma": 0.5,
       "hizCarpani": 2
+    },
+    "gpt-6.2-sol": {
+      "girdi": 2,
+      "cikti": 10,
+      "onbellekYazma": 2.5,
+      "onbellekOkuma": 0.1,
+      "hizCarpani": 2
+    },
+    "gpt-6.2-astra": {
+      "girdi": 8,
+      "cikti": 40,
+      "onbellekYazma": 10,
+      "onbellekOkuma": 0.4,
+      "hizCarpani": 2
+    },
+    "gpt-6.3-astra": {
+      "girdi": 8,
+      "cikti": 40,
+      "onbellekYazma": 10,
+      "onbellekOkuma": 0.4,
+      "hizCarpani": 2,
+      "kaynak": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "dogrulama": "2026-12-14"
     }
   },
-  "dogrulama": "2026-11-03",
+  "dogrulama": "2026-12-24",
   "fallbackTarifeler": {
     "gpt-5.3-codex-spark": [
       1.75e-06,
@@ -1833,6 +1913,26 @@
       "esik": 272000,
       "girdiCarpani": 2,
       "ciktiCarpani": 1.5
+    },
+    "gpt-6.2-sol": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-6.2-astra": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "gpt-6.3-astra": {
+      "esik": 272000,
+      "girdiCarpani": 2,
+      "ciktiCarpani": 1.5
+    },
+    "claude-haiku-5-5": {
+      "esik": 100000,
+      "girdiCarpani": 5,
+      "ciktiCarpani": 5
     }
   },
   "uzunBaglamKaynak": {

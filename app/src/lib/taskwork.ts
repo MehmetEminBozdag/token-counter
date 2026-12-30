@@ -31,7 +31,8 @@ const total = (spans: Span[]) => spans.reduce((a, [s, e]) => a + (e - s), 0)
 /** Working spans of a run: its own tasks' spans, else its first→last call (a lane works without pause). */
 function runSpans(r: RunInfo): Span[] {
   const own = r.session.tasks.flatMap(t => t.busy ?? (t.start != null ? [[t.start, t.start + t.activeSec] as Span] : []))
-  if (total(own) > 0) return own
+  // An explicit [] is measured zero work, e.g. a failed resume followed by hours of waiting.
+  if (total(own) > 0 || r.session.tasks.some(t => t.busy != null)) return own
   const s = Date.parse(r.session.start) / 1000, e = Date.parse(r.session.end) / 1000
   return Number.isFinite(s) && Number.isFinite(e) && e > s ? [[s, e]] : []
 }

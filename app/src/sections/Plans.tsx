@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useApp } from '../App'
 import { Meter, Panel } from '../components/ui'
 import { monthPace } from '../lib/aggregate'
-import { ago, dateTime, usd } from '../lib/format'
+import { ago, dateTime, usageCost, usd } from '../lib/format'
 import { getLang, t } from '../lib/i18n'
 
 /** "%30" in Turkish, "30%" in English */
@@ -65,13 +65,13 @@ export function Plans() {
         {(['claude', 'codex'] as Tool[]).map(tool => {
           const plan = PLANS[tool].find(p => p.id === plans[tool])
           const p = pace[tool]
-          const mult = plan ? p.mtd / plan.usd : null
+          const mult = plan && !p.current.unpriced ? p.mtd / plan.usd : null
           return (
             <div className="li" key={tool} style={{ alignItems: 'flex-start' }}>
               <i className={'mdot t-' + tool} style={{ marginTop: 5 }} />
               <div className="lx">
                 <b>{t('tool.' + tool)}</b>
-                <span>{t('apiEq')}: {usd(p.mtd)} · {t('ov.projected')}: {usd(p.projected)}</span>
+                <span>{t('apiEq')}: {usageCost(p.current)} · {t('ov.projected')}: {p.current.unpriced ? '—' : usd(p.projected)}</span>
                 {plan && <Meter label={plan.label} value={mult == null ? '—' : `${mult.toLocaleString(undefined, { maximumFractionDigits: 1 })}× ${t('pl.multiple')}`}
                   ratio={Math.min(1, (mult ?? 0) / 10)} tone={mult != null && mult >= 1 ? 'ok' : undefined} />}
               </div>

@@ -1,4 +1,6 @@
-//! Auto-resume: a Claude / Codex conversation that stopped on the usage limit is continued once the limit resets.
+//! Auto-resume: a Claude / Codex conversation that stopped on the usage limit is continued once the limit resets, and
+//! one cut off by a lost connection once the provider can be reached again (one TCP connect, no data sent, at most every
+//! 15–60 s and only while such a conversation waits).
 //!
 //! Modes (Settings): "ask" = asked per conversation when it stops (only approved ones resume), "low" = asked ahead
 //! while the 5-hour limit runs low (the renderer asks; approvals land here), "always" = every stopped conversation
@@ -15,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Sent into the conversation; says who sent it so the agent (and the user reading back) knows.
-const MESSAGE: &str = "Kullanım limiti yenilendi; kaldığın yerden devam et. (otomatik devam)";
+pub(crate) const MESSAGE: &str = "Kullanım limiti yenilendi; kaldığın yerden devam et. (otomatik devam)";
+pub(crate) const NET_MESSAGE: &str = "İnternet bağlantısı koptuğu için yarım kaldın; bağlantı geri geldi, kaldığın yerden devam et. (otomatik devam)";
 /// After the reset: a little slack for the provider's clock, more for the Claude desktop app, which continues its own
 /// conversations after a reset (then the log shows its message and we send nothing).
 const GRACE_MS: i64 = 90_000;
@@ -23,6 +26,19 @@ const DESKTOP_GRACE_MS: i64 = 6 * 60_000;
 /// Still limited when resumed (reset time unknown or early): try again later, a few times.
 const RETRY_MS: i64 = 10 * 60_000;
 const MAX_TRIES: u32 = 6;
+/// Lost connection: the tool (or its app, or the user) gets this long to go on by itself; then each failed try doubles
+/// the wait up to NET_RETRY_MAX_MS, counting the tries of the last NET_RECENT_MS.
+const NET_GRACE_MS: i64 = 60_000;
+const NET_DESKTOP_GRACE_MS: i64 = 2 * 60_000;
+const NET_RETRY_MAX_MS: i64 = 30 * 60_000;
+const NET_RECENT_MS: i64 = 2 * 3600_000;
+const NET_MAX_TRIES: u32 = 48;
+/// A successful connection check is good for this long.
+const ONLINE_MS: i64 = 30_000;
+/// A job that was running when Token Counter quit is looked at again this long after the start.
+const RESTART_MS: i64 = 3 * 60_000;
+/// How long a conversation opened in the Claude app has to get the app's own follow-up.
+const APP_WAIT_SECS: u64 = 120;
 /// Reset time unknown: try this long after the hit (5-hour window), then retry.
 const UNKNOWN_RESET_MS: i64 = 5 * 3600_000;
 const MODES: [&str; 3] = ["ask", "low", "always"];
@@ -38,11 +54,23 @@ pub struct Settings {
     /// "tool:id" → true (resume when the limit resets) / false (don't)
     #[serde(default)]
     pub approvals: HashMap<String, bool>,
+    /// notifications: a conversation asks something / finished its turn
+    #[serde(default = "yes")]
+    pub notify_waiting: bool,
+    #[serde(default = "yes")]
+    pub notify_done: bool,
+    /// reopen the Claude app when it closed itself for an update (`reopen.rs`)
+    #[serde(default = "yes")]
+    pub reopen_claude: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mode: "ask".into(), threshold: 80, approvals: HashMap::new() }
+        Settings { mode: "ask".into(), threshold: 80, approvals: HashMap::new(), notify_waiting: true, notify_done: true, reopen_claude: true }
     }
 }
 
@@ -50,12 +78,18 @@ impl Default for Settings {
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     /// waiting (for the reset / approval) · running · done · retry · skipped (continued by itself / by you) · auth
-    /// (the CLI is not signed in) · failed
+    /// (the CLI is not signed in) · failed · cancelled (by the user, for this limit hit only)
     pub status: String,
     pub detail: Option<String>,
     pub tries: u32,
     pub next_ms: Option<i64>,
     pub updated_ms: i64,
+    /// waits for the connection (a conversation it cut off, or a send that failed on it)
+    #[serde(default)]
+    pub net: bool,
+    /// sends that failed on the connection (not counted in `tries`)
+    #[serde(default)]
+    pub net_tries: u32,
 }
 
 /// What the renderer shows on a limited conversation.
@@ -69,6 +103,17 @@ pub struct ResumeView {
     pub due_ms: Option<i64>,
     pub status: String,
     pub detail: Option<String>,
+    /// it is the connection that is waited for, not a reset time
+    pub net: bool,
+}
+
+/// The connection check of one tool's provider.
+#[derive(Default)]
+struct Probe {
+    busy: bool,
+    ok_ms: i64,
+    next_ms: i64,
+    fails: u32,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -85,11 +130,14 @@ pub struct Resumer {
     stored: Stored,
     /// limit hits already announced (a notification per hit)
     notified: std::collections::HashSet<String>,
+    probes: HashMap<&'static str, Probe>,
+    /// can the provider's host be reached (replaced in tests)
+    reach: fn(&str) -> bool,
 }
 
 pub type Shared = Arc<Mutex<Resumer>>;
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -103,10 +151,21 @@ fn hit_key(t: &LimitTarget) -> String {
 
 impl Resumer {
     pub fn load(file: PathBuf) -> Self {
-        let stored: Stored = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut stored = Stored::default();
+        if let Ok(b) = std::fs::read(&file) {
+            match serde_json::from_slice(&b) {
+                Ok(s) => stored = s,
+                Err(_) => { let _ = std::fs::rename(&file, file.with_extension("json.broken")); }
+            }
+        }
+        // Nothing is running any more after a restart; the re-read before sending tells whether it did go through.
+        for j in stored.jobs.values_mut().filter(|j| j.status == "running") {
+            j.status = "retry".into();
+            j.next_ms = Some(now_ms() + RESTART_MS);
+        }
         // hits already handled before a restart are not announced again
         let notified = stored.jobs.keys().cloned().collect();
-        Resumer { file, stored, notified }
+        Resumer { file, stored, notified, probes: HashMap::new(), reach: reachable }
     }
 
     fn save(&self) {
@@ -115,7 +174,7 @@ impl Resumer {
         }
         let tmp = self.file.with_extension("json.tmp");
         if let Ok(b) = serde_json::to_vec_pretty(&self.stored) {
-            if std::fs::write(&tmp, b).is_ok() {
+            if write_private(&tmp, &b).is_ok() {
                 let _ = std::fs::rename(&tmp, &self.file);
             }
         }
@@ -135,6 +194,22 @@ impl Resumer {
         true
     }
 
+    pub fn set_switch(&mut self, kind: &str, on: bool) -> bool {
+        match kind {
+            "waiting" => self.stored.settings.notify_waiting = on,
+            "done" => self.stored.settings.notify_done = on,
+            "reopen" => self.stored.settings.reopen_claude = on,
+            _ => return false,
+        }
+        self.save();
+        true
+    }
+
+    /// Approved in the modes that ask: it stays so for later stops (the badge next to the name).
+    pub fn auto_resumes(&self, tool: &str, id: &str) -> bool {
+        self.stored.settings.mode != "always" && self.approved(tool, id) == Some(true)
+    }
+
     pub fn set_approval(&mut self, tool: &str, id: &str, approve: Option<bool>) -> bool {
         if !matches!(tool, "claude" | "codex") || !live::safe_id(id) {
             return false;
@@ -147,11 +222,46 @@ impl Resumer {
         true
     }
 
+    /// Calls off (or back on) the resume of this one limit hit; a later hit of the same conversation is decided anew.
+    /// Refused while the message is being sent or after it was.
+    pub fn set_cancelled(&mut self, t: &LimitTarget, cancel: bool) -> bool {
+        let key = hit_key(t);
+        let status = self.stored.jobs.get(&key).map(|j| j.status.clone());
+        let always = self.stored.settings.mode == "always";
+        if cancel {
+            if matches!(status.as_deref(), Some("running" | "done")) {
+                return false;
+            }
+            if !always {
+                self.stored.settings.approvals.remove(&conv_key(t.tool, &t.id));
+            }
+            self.set_job(&key, "cancelled", None, None, false);
+        } else {
+            if status.as_deref() != Some("cancelled") {
+                return false;
+            }
+            self.stored.jobs.remove(&key);
+            if !always {
+                self.stored.settings.approvals.insert(conv_key(t.tool, &t.id), true);
+            }
+            self.save();
+        }
+        true
+    }
+
     fn approved(&self, tool: &str, id: &str) -> Option<bool> {
         self.stored.settings.approvals.get(&conv_key(tool, id)).copied()
     }
 
-    fn due(t: &LimitTarget) -> i64 {
+    fn due(&self, t: &LimitTarget) -> i64 {
+        if t.limit.kind == "net" {
+            // Codex logs every failed try as a new stop: the earlier ones slow the next down
+            let (conv, own) = (conv_key(t.tool, &t.id) + ":", hit_key(t));
+            let before = self.stored.jobs.iter().filter(|(k, j)| j.net && k.starts_with(&conv) && **k != own
+                && j.updated_ms > t.limit.at_ms - NET_RECENT_MS).count() as u32;
+            let grace = if t.desktop { NET_DESKTOP_GRACE_MS } else { NET_GRACE_MS };
+            return t.limit.at_ms + if before == 0 { grace } else { net_wait(before) };
+        }
         let reset = t.limit.resets_ms.unwrap_or(t.limit.at_ms + UNKNOWN_RESET_MS);
         reset + if t.desktop { DESKTOP_GRACE_MS } else { GRACE_MS }
     }
@@ -164,16 +274,20 @@ impl Resumer {
         let status = job.map(|j| j.status.clone()).unwrap_or_else(|| "waiting".into());
         let due = match job {
             Some(j) if j.status == "retry" => j.next_ms,
+            // the card stays until the time it would have been sent, so the user can change their mind
+            Some(j) if j.status == "cancelled" && t.limit.kind == "net" => Some(j.updated_ms + 3600_000),
+            Some(j) if j.status == "cancelled" => Some(self.due(t)),
             Some(_) => None,
-            None if will => Some(Self::due(t)),
+            None if will => Some(self.due(t)),
             None => None,
         };
-        ResumeView { mode, approved, due_ms: due, status, detail: job.and_then(|j| j.detail.clone()) }
+        let net = t.limit.kind == "net" || job.is_some_and(|j| j.net);
+        ResumeView { mode, approved, due_ms: due, status, detail: job.and_then(|j| j.detail.clone()), net }
     }
 
     fn set_job(&mut self, key: &str, status: &str, detail: Option<String>, next_ms: Option<i64>, bump: bool) {
         let j = self.stored.jobs.entry(key.to_string()).or_insert(Job {
-            status: String::new(), detail: None, tries: 0, next_ms: None, updated_ms: 0 });
+            status: String::new(), detail: None, tries: 0, next_ms: None, updated_ms: 0, net: false, net_tries: 0 });
         j.status = status.into();
         j.detail = detail;
         j.next_ms = next_ms;
@@ -183,9 +297,88 @@ impl Resumer {
         }
         // keep the file small: drop finished jobs older than two weeks
         let cutoff = now_ms() - 14 * 86_400_000;
-        self.stored.jobs.retain(|_, j| j.updated_ms > cutoff || matches!(j.status.as_str(), "running" | "retry"));
+        self.stored.jobs.retain(|_, j| j.updated_ms > cutoff || j.status == "running");
         self.save();
     }
+
+    /// Starts a send: counted at once, so a crash in the middle cannot repeat it for ever.
+    fn start_job(&mut self, key: &str, net: bool) {
+        self.set_job(key, "running", None, None, true);
+        if let Some(j) = self.stored.jobs.get_mut(key) {
+            j.net = net;
+        }
+        self.save();
+    }
+
+    /// A send that failed on the connection: again once online, without using up the tries for the limit.
+    fn net_failed(&mut self, key: &str) {
+        self.set_job(key, "retry", Some("internet bağlantısı yok".into()), None, false);
+        if let Some(j) = self.stored.jobs.get_mut(key) {
+            j.net = true;
+            j.net_tries += 1;
+            j.tries = j.tries.saturating_sub(1);
+            j.next_ms = Some(now_ms() + net_wait(j.net_tries));
+            if j.net_tries >= NET_MAX_TRIES {
+                j.status = "failed".into();
+                j.next_ms = None;
+            }
+        }
+        self.save();
+    }
+
+    /// Whether the tool's provider was reachable just now. If that is not known, `start` says to check it (off this
+    /// thread: a name lookup without a connection can take a while).
+    fn online(&mut self, tool: &'static str, now: i64) -> (bool, bool) {
+        let p = self.probes.entry(tool).or_default();
+        if now - p.ok_ms < ONLINE_MS {
+            return (true, false);
+        }
+        let start = !p.busy && now >= p.next_ms;
+        p.busy |= start;
+        (false, start)
+    }
+
+    fn probed(&mut self, tool: &'static str, ok: bool) {
+        let p = self.probes.entry(tool).or_default();
+        p.busy = false;
+        if ok {
+            p.ok_ms = now_ms();
+            p.fails = 0;
+        } else {
+            p.next_ms = now_ms() + (15_000 << p.fails.min(2));
+            p.fails += 1;
+        }
+    }
+}
+
+/// 2, 4, 8 … minutes, at most half an hour.
+fn net_wait(tries: u32) -> i64 {
+    (NET_GRACE_MS << tries.min(5)).min(NET_RETRY_MAX_MS)
+}
+
+fn message(t: &LimitTarget) -> &'static str {
+    if t.limit.kind == "net" { NET_MESSAGE } else { MESSAGE }
+}
+
+/// One TCP connect to the host the tool itself talks to; nothing is sent.
+fn reachable(tool: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let host = if tool == "claude" { "api.anthropic.com" } else { "chatgpt.com" };
+    (host, 443).to_socket_addrs().map_or(false, |a| a.take(3)
+        .any(|a| TcpStream::connect_timeout(&a, std::time::Duration::from_secs(4)).is_ok()))
+}
+
+/// The file names conversations and what the user decided about them: only the user may read it.
+fn write_private(p: &Path, b: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let _ = std::fs::remove_file(p);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(p)?;
+    f.write_all(b)?;
+    f.sync_all()
 }
 
 /// Called every few seconds with the conversations now stopped on the limit: announces new hits and resumes the
@@ -194,6 +387,7 @@ pub fn tick(shared: &Shared, targets: Vec<LimitTarget>) {
     let now = now_ms();
     let mut fire: Vec<(LimitTarget, String)> = Vec::new();
     let mut notes: Vec<(String, String)> = Vec::new();
+    let mut check: Vec<&'static str> = Vec::new();
     {
         let mut r = shared.lock().unwrap_or_else(|p| p.into_inner());
         let mode = r.stored.settings.mode.clone();
@@ -204,31 +398,57 @@ pub fn tick(shared: &Shared, targets: Vec<LimitTarget>) {
             if r.notified.insert(key.clone()) && !r.stored.jobs.contains_key(&key) {
                 let when = t.limit.resets_ms.map(clock).unwrap_or_else(|| "?".into());
                 let tool = if t.tool == "claude" { "Claude" } else { "Codex" };
-                notes.push((format!("{tool} limite takıldı"), if will {
+                notes.push(if t.limit.kind == "net" {
+                    (format!("{tool} bağlantısı koptu"), format!("{} · {}", t.title, if will {
+                        "internet gelince kaldığı yerden devam ettirilecek"
+                    } else if approved == Some(false) {
+                        "sohbet yarım kaldı"
+                    } else {
+                        "internet gelince devam ettirmek için menüden onay ver"
+                    }))
+                } else { (format!("{tool} limite takıldı"), if will {
                     format!("{} · {} sonra kaldığı yerden devam ettirilecek", t.title, when)
                 } else if approved == Some(false) {
                     format!("{} · limit {} yenilenecek", t.title, when)
                 } else {
                     format!("{} · {} yenilenince devam ettirmek için menüden onay ver", t.title, when)
-                }));
+                }) });
             }
             let job = r.stored.jobs.get(&key).cloned();
             let ready = match &job {
-                None => will && now >= Resumer::due(&t),
+                None => will && now >= r.due(&t),
                 Some(j) if j.status == "retry" => will && j.next_ms.map_or(true, |n| now >= n),
                 // skipped as "continued by itself", yet the scan still shows the same stop: the re-read was wrong
                 // (or the continuation was lost); try again a minute later, at most MAX_TRIES times in all
                 Some(j) if j.status == "skipped" => will && j.tries < MAX_TRIES && now >= j.updated_ms + 60_000,
                 _ => false,
             };
+            let net = t.limit.kind == "net" || job.is_some_and(|j| j.net);
+            if ready && net {
+                let (online, start) = r.online(t.tool, now);
+                if start {
+                    check.push(t.tool);
+                }
+                if !online {
+                    continue;
+                }
+            }
             if ready {
-                r.set_job(&key, "running", None, None, true);
+                r.start_job(&key, t.limit.kind == "net");
                 fire.push((t, key));
             }
         }
     }
+    for tool in check {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let reach = shared.lock().unwrap_or_else(|p| p.into_inner()).reach;
+            let ok = reach(tool);
+            shared.lock().unwrap_or_else(|p| p.into_inner()).probed(tool, ok);
+        });
+    }
     for (title, body) in notes {
-        notify(&title, &body);
+        notify(&title, &body, None);
     }
     for (t, key) in fire {
         let shared = shared.clone();
@@ -244,7 +464,7 @@ pub fn resume_now(shared: &Shared, t: LimitTarget) {
         if r.stored.jobs.get(&key).map_or(false, |j| j.status == "running") {
             return;
         }
-        r.set_job(&key, "running", None, None, true);
+        r.start_job(&key, t.limit.kind == "net");
     }
     let shared = shared.clone();
     std::thread::spawn(move || run(shared, t, key));
@@ -262,8 +482,30 @@ fn run(shared: Shared, t: LimitTarget, key: String) {
     // A thread of the Codex app is continued in the app, where the user sees it: a `codex exec` run would hold the
     // thread's writer lock for the whole turn and the app would show it as "open in another app".
     if t.tool == "codex" && codex_app_installed() && open_in_codex_app(&t.id) {
-        queue_in_app(&set, &t);
+        queue_in_app(&shared, &key, &t);
         return;
+    }
+    if app_only(&t) {
+        // A Claude app conversation continues only in the app: the app sends its own "it has reset" follow-up when
+        // it is watching the conversation, and opening it can show it. `claude --resume -p` is never used here: the
+        // app keeps its own place in the conversation, so the CLI's turn becomes a branch the app never shows and it
+        // later goes on from before it, doing the work again (seen 2026-12-18).
+        if t.app_url.as_deref().map_or(false, open_in_claude_app) && continued_within(&t, APP_WAIT_SECS) {
+            set("done", Some("Claude uygulamasında devam ediyor".into()), None);
+            notify("Claude devam ettirildi", &format!("{} · Claude uygulamasında", t.title), Some((t.tool, &t.id)));
+            return;
+        }
+        set("manual", Some("Claude uygulaması devam mesajını göndermedi".into()), None);
+        notify("Claude devam etmedi", &format!("{} · sohbet Claude uygulamasında açık, bir mesaj yazman yeterli", t.title), Some((t.tool, &t.id)));
+        return;
+    }
+    if t.tool == "claude" {
+        // `claude -p` with an expired sign-in only writes a prompt and an auth error into the conversation
+        if !claude_cli_signed_in() {
+            set("auth", Some("Claude CLI'de oturum açık değil".into()), None);
+            notify("Claude devam ettirilemedi", &format!("{} · terminalde bir kez `claude` ile giriş yap", t.title), Some((t.tool, &t.id)));
+            return;
+        }
     }
     let Some(mut cmd) = command(&t) else {
         set("failed", Some(format!("{} komutu bulunamadı", t.tool)), None);
@@ -273,12 +515,20 @@ fn run(shared: Shared, t: LimitTarget, key: String) {
         Ok(child) => child,
         Err(e) => { set("failed", Some(e.to_string()), None); return; }
     };
-    let (code, text) = collect(out);
+    let (code, out, err) = collect(out);
+    let failed = tool_errors(t.tool, &out);
+    if code == Some(0) && failed.is_none() {
+        // what the conversation itself says ("usage limit", "not logged in"…) is no error
+        set("done", None, None);
+        notify(&format!("{} devam ettirildi", if t.tool == "claude" { "Claude" } else { "Codex" }), &t.title, Some((t.tool, &t.id)));
+        return;
+    }
+    let text = format!("{}\n{}", failed.unwrap_or_default(), err);
     let low = text.to_lowercase();
     let tool = if t.tool == "claude" { "Claude" } else { "Codex" };
     if t.tool == "codex" && (low.contains("active writer") || low.contains("thread-store conflict")) {
         // the Codex app opened it meanwhile: hand the message to the app instead
-        queue_in_app(&set, &t);
+        queue_in_app(&shared, &key, &t);
         return;
     }
     if low.contains("usage limit") || low.contains("rate_limit") || low.contains("hit your") || low.contains("session limit") {
@@ -291,19 +541,38 @@ fn run(shared: Shared, t: LimitTarget, key: String) {
     } else if low.contains("failed to authenticate") || low.contains("not logged in") || low.contains("please run /login")
         || low.contains("login required") {
         set("auth", Some(format!("{} CLI'de oturum açık değil", tool)), None);
-        notify(&format!("{tool} devam ettirilemedi"), &format!("{} · terminalde bir kez `{}` ile giriş yap", t.title, t.tool));
-    } else if code == Some(0) {
-        set("done", None, None);
-        notify(&format!("{tool} devam ettirildi"), &t.title);
+        notify(&format!("{tool} devam ettirilemedi"), &format!("{} · terminalde bir kez `{}` ile giriş yap", t.title, t.tool), Some((t.tool, &t.id)));
+    } else if live::net_error(&text) {
+        shared.lock().unwrap_or_else(|p| p.into_inner()).net_failed(&key);
     } else {
-        let tail: String = text.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" ");
+        let tail: String = text.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" ");
         set("failed", Some(tail.chars().take(200).collect()), None);
-        notify(&format!("{tool} devam ettirilemedi"), &t.title);
+        notify(&format!("{tool} devam ettirilemedi"), &t.title, Some((t.tool, &t.id)));
     }
 }
 
+/// A Claude app conversation: continued only in the app, never by the CLI (see `run`).
+fn app_only(t: &LimitTarget) -> bool {
+    t.tool == "claude" && (t.desktop || t.app_url.is_some())
+}
+
+/// The errors the CLI itself reports in its JSON output (`claude --output-format json`, `codex exec --json`), never the
+/// text of the conversation. None: it reported none.
+fn tool_errors(tool: &str, out: &str) -> Option<String> {
+    let errs: Vec<String> = out.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok()).filter_map(|e| {
+        let s = |p: &str| e.pointer(p).and_then(|v| v.as_str()).map(str::to_string);
+        if tool == "claude" {
+            return (e.get("is_error")?.as_bool()? && e.get("type")?.as_str()? == "result")
+                .then(|| s("/result").or_else(|| s("/subtype")).unwrap_or_default());
+        }
+        // a "error" line alone can be a dropped stream Codex is reconnecting; the turn's own end decides
+        (e.get("type")?.as_str()? == "turn.failed").then(|| s("/error/message").unwrap_or_default())
+    }).collect();
+    (!errs.is_empty()).then(|| errs.join("\n"))
+}
+
 /// Waits for the run and keeps the last 64 KB of its output (a resumed turn can talk for hours).
-fn collect(mut child: std::process::Child) -> (Option<i32>, String) {
+fn collect(mut child: std::process::Child) -> (Option<i32>, String, String) {
     let mut err = child.stderr.take();
     let errt = std::thread::spawn(move || {
         let mut b = Vec::new();
@@ -322,7 +591,7 @@ fn collect(mut child: std::process::Child) -> (Option<i32>, String) {
     let code = child.wait().ok().and_then(|s| s.code());
     let mut e = errt.join().unwrap_or_default();
     if e.len() > 16 * 1024 { e.drain(..e.len() - 16 * 1024); }
-    (code, format!("{}\n{}", String::from_utf8_lossy(&out), String::from_utf8_lossy(&e)))
+    (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&e).into_owned())
 }
 
 fn home() -> PathBuf {
@@ -355,20 +624,20 @@ fn command(t: &LimitTarget) -> Option<Command> {
     let mut c = Command::new(bin);
     match t.tool {
         "claude" => {
-            c.args(["--resume", &t.id, "-p", MESSAGE, "--output-format", "json"]);
+            c.args(["--resume", &t.id, "-p", message(t), "--output-format", "json"]);
             if let Some(pm) = t.perm.as_deref().filter(|p| CLAUDE_PERMS.contains(p)) {
                 c.args(["--permission-mode", pm]);
             }
         }
         "codex" => {
-            c.args(["exec", "resume", &t.id, MESSAGE, "--skip-git-repo-check", "--json"]);
+            c.args(["exec", "resume", &t.id, message(t), "--skip-git-repo-check", "--json"]);
             // keep the thread's own sandbox; unknown → read-only (never more than it had)
             let sb = t.perm.as_deref().filter(|p| CODEX_SANDBOX.contains(p)).unwrap_or("read-only");
             c.args(["-c", &format!("sandbox_mode=\"{sb}\"")]);
         }
         _ => return None,
     }
-    prepare(c, t)
+    prepare(c, t.cwd.as_deref())
 }
 
 /// Codex app keeps a thread it has open locked ("already has an active writer"): `codex exec resume` cannot write
@@ -378,24 +647,33 @@ fn queue_command(t: &LimitTarget) -> Option<Command> {
         return None;
     }
     let mut c = Command::new(find_cli("codex")?);
-    c.args(["queue", "--thread", &t.id, "--message", MESSAGE]);
-    prepare(c, t)
+    c.args(["queue", "--thread", &t.id, "--message", message(t)]);
+    prepare(c, t.cwd.as_deref())
 }
 
 /// Puts the message on the thread's queue; the Codex app (holding the thread) sends it like a typed follow-up.
-fn queue_in_app(set: &dyn Fn(&str, Option<String>, Option<i64>), t: &LimitTarget) {
+fn queue_in_app(shared: &Shared, key: &str, t: &LimitTarget) {
+    let set = |status: &str, detail: Option<String>| {
+        shared.lock().unwrap_or_else(|p| p.into_inner()).set_job(key, status, detail, None, false);
+    };
     let queued = queue_command(t).and_then(|mut c| c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok())
         .map(collect);
     match queued {
-        Some((Some(0), out)) if out.contains("Queued message") => {
-            set("done", Some("Codex uygulamasında devam ediyor".into()), None);
-            notify("Codex devam ettirildi", &format!("{} · Codex uygulamasında", t.title));
+        Some((Some(0), out, err)) if out.contains("Queued message") || err.contains("Queued message") => {
+            set("done", Some("Codex uygulamasında devam ediyor".into()));
+            notify("Codex devam ettirildi", &format!("{} · Codex uygulamasında", t.title), Some((t.tool, &t.id)));
         }
         other => {
-            let why: String = other.map(|(_, o)| o.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect())
+            let text = other.map(|(_, o, e)| format!("{o}\n{e}"));
+            if text.as_deref().is_some_and(live::net_error) {
+                // nothing was queued; the log is read again before the next try
+                shared.lock().unwrap_or_else(|p| p.into_inner()).net_failed(key);
+                return;
+            }
+            let why: String = text.map(|o| o.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect())
                 .unwrap_or_else(|| "codex queue çalıştırılamadı".to_string());
-            set("failed", Some(format!("Codex uygulamasına iletilemedi: {why}")), None);
-            notify("Codex devam ettirilemedi", &t.title);
+            set("failed", Some(format!("Codex uygulamasına iletilemedi: {why}")));
+            notify("Codex devam ettirilemedi", &t.title, Some((t.tool, &t.id)));
         }
     }
 }
@@ -443,8 +721,37 @@ fn open_in_codex_app(id: &str) -> bool {
     false
 }
 
-fn prepare(mut c: Command, t: &LimitTarget) -> Option<Command> {
-    let dir = t.cwd.as_deref().map(Path::new).filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(home);
+/// Opens a conversation in the Claude app in the background (`open -g`, fixed scheme, checked by `live`).
+fn open_in_claude_app(url: &str) -> bool {
+    if !cfg!(target_os = "macos") || !url.starts_with("claude://claude.ai/epitaxy/")
+        || !live::safe_id(&url["claude://claude.ai/epitaxy/".len()..]) {
+        return false;
+    }
+    Command::new("/usr/bin/open").args(["-g", url]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map_or(false, |s| s.success())
+}
+
+/// Whether the conversation got a reply after the limit stop within `secs` (re-reads the log every 3 s).
+fn continued_within(t: &LimitTarget, secs: u64) -> bool {
+    for _ in 0..secs / 3 {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        if !live::still_limited(t) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `claude auth status` (no model call): the CLI's own sign-in, which the desktop app does not share.
+fn claude_cli_signed_in() -> bool {
+    let Some(mut c) = find_cli("claude").map(Command::new).and_then(|mut c| { c.args(["auth", "status"]); prepare(c, None) })
+    else { return false };
+    c.stdin(Stdio::null()).stderr(Stdio::null()).output()
+        .map_or(false, |o| String::from_utf8_lossy(&o.stdout).replace(' ', "").contains("\"loggedIn\":true"))
+}
+
+fn prepare(mut c: Command, cwd: Option<&str>) -> Option<Command> {
+    let dir = cwd.map(Path::new).filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(home);
     c.current_dir(dir);
     // node (codex) and the CLIs' own helpers live here
     let h = home();
@@ -463,14 +770,14 @@ fn clock(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// macOS notification in Token Counter's own name (clicking it brings Token Counter forward). Outside the app bundle
+/// macOS notification in Token Counter's own name (clicking it opens `chat` = (tool, id), see `lib.rs`). Outside the app bundle
 /// (a dev run) the framework is unavailable, so osascript stands in; title and text go in as arguments, never as script.
-pub fn notify(title: &str, body: &str) {
+pub fn notify(title: &str, body: &str, chat: Option<(&str, &str)>) {
     if !cfg!(target_os = "macos") || cfg!(test) {
         return;
     }
     #[cfg(target_os = "macos")]
-    if native::notify(title, body) {
+    if native::notify(title, body, chat) {
         return;
     }
     let _ = Command::new("/usr/bin/osascript")
@@ -482,17 +789,62 @@ pub fn notify(title: &str, body: &str) {
 }
 
 /// Asks once for permission to show notifications (macOS shows its own prompt the first time).
-pub fn init_notifications() {
+pub fn init_notifications(clicked: impl Fn(Option<(String, String)>) + Send + Sync + 'static) {
     #[cfg(target_os = "macos")]
-    native::authorize();
+    native::start(Box::new(clicked));
+    #[cfg(not(target_os = "macos"))]
+    let _ = clicked;
+}
+
+/// A notification's identifier carries the conversation it is about, so a click can open it.
+#[cfg(target_os = "macos")]
+fn request_id(now: i64, chat: Option<(&str, &str)>) -> String {
+    match chat {
+        Some((tool, id)) => format!("tc-{now}|{tool}|{id}"),
+        None => format!("tc-{now}"),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn chat_of(identifier: &str) -> Option<(String, String)> {
+    let mut p = identifier.splitn(3, '|').skip(1);
+    Some((p.next()?.into(), p.next()?.into()))
 }
 
 #[cfg(target_os = "macos")]
 mod native {
-    use block2::RcBlock;
-    use objc2::runtime::Bool;
-    use objc2_foundation::{NSBundle, NSError, NSString};
-    use objc2_user_notifications::{UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter};
+    use block2::{DynBlock, RcBlock};
+    use objc2::rc::Retained;
+    use objc2::runtime::{Bool, ProtocolObject};
+    use objc2::{define_class, msg_send, AllocAnyThread};
+    use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationResponse,
+        UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    };
+
+    type Clicked = Box<dyn Fn(Option<(String, String)>) + Send + Sync>;
+    static CLICKED: std::sync::OnceLock<Clicked> = std::sync::OnceLock::new();
+
+    define_class!(
+        // SAFETY: NSObject has no subclassing rules and the class holds no state
+        #[unsafe(super(NSObject))]
+        #[name = "TCNotificationDelegate"]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn clicked(&self, _c: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
+                let id = response.notification().request().identifier().to_string();
+                if let Some(f) = CLICKED.get() {
+                    f(super::chat_of(&id));
+                }
+                done.call(());
+            }
+        }
+    );
 
     /// The framework throws outside an app bundle; only call it from the installed app.
     fn center() -> Option<objc2::rc::Retained<UNUserNotificationCenter>> {
@@ -500,18 +852,22 @@ mod native {
         Some(UNUserNotificationCenter::currentNotificationCenter())
     }
 
-    pub fn authorize() {
+    pub fn start(clicked: Clicked) {
         let Some(c) = center() else { return };
+        let _ = CLICKED.set(clicked);
+        let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
+        c.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        std::mem::forget(delegate); // the centre does not retain it
         let done = RcBlock::new(|_ok: Bool, _err: *mut NSError| {});
         c.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &done);
     }
 
-    pub fn notify(title: &str, body: &str) -> bool {
+    pub fn notify(title: &str, body: &str, chat: Option<(&str, &str)>) -> bool {
         let Some(c) = center() else { return false };
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
         content.setBody(&NSString::from_str(body));
-        let id = format!("tc-{}", super::now_ms());
+        let id = super::request_id(super::now_ms(), chat);
         let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         c.addNotificationRequest_withCompletionHandler(&req, None);
         true
@@ -527,6 +883,13 @@ mod tests {
     fn local_ms(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> i64 {
         use chrono::{Local, TimeZone};
         Local.with_ymd_and_hms(y, mo, d, h, mi, 0).earliest().unwrap().timestamp_millis()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_notification_remembers_its_conversation() {
+        assert_eq!(chat_of(&request_id(1, Some(("codex", "abc-1")))), Some(("codex".into(), "abc-1".into())));
+        assert_eq!(chat_of(&request_id(1, None)), None);
     }
 
     #[test]
@@ -547,8 +910,21 @@ mod tests {
     }
 
     fn target(id: &str, at: i64, resets: Option<i64>) -> LimitTarget {
-        LimitTarget { tool: "codex", id: id.into(), title: "t".into(), limit: LimitHit { at_ms: at, resets_ms: resets, text: String::new() },
-                      desktop: false, path: PathBuf::from("/nonexistent"), cwd: None, perm: Some("danger-full-access".into()) }
+        LimitTarget { tool: "codex", id: id.into(), title: "t".into(), limit: LimitHit { kind: "limit", at_ms: at, resets_ms: resets, text: String::new() },
+                      desktop: false, app_url: None, path: PathBuf::from("/nonexistent"), cwd: None, perm: Some("danger-full-access".into()) }
+    }
+
+    #[test]
+    fn a_claude_app_conversation_is_never_handed_to_the_cli() {
+        let mut t = target("x", 0, None);
+        assert!(!app_only(&t)); // Codex has its own path
+        t.tool = "claude";
+        assert!(!app_only(&t)); // a terminal Claude Code conversation: the CLI is its own
+        t.desktop = true;
+        assert!(app_only(&t));
+        t.desktop = false;
+        t.app_url = Some("claude://claude.ai/epitaxy/local_x".into());
+        assert!(app_only(&t));
     }
 
     #[test]
@@ -576,6 +952,96 @@ mod tests {
         let mut c = t.clone();
         c.tool = "claude";
         assert!(queue_command(&c).is_none());
+    }
+
+    fn shared(name: &str) -> (Shared, PathBuf) {
+        let f = std::env::temp_dir().join(format!("tc-resume-{name}-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&f);
+        (Arc::new(Mutex::new(Resumer::load(f.clone()))), f)
+    }
+
+    #[test]
+    fn a_job_cut_by_a_restart_is_tried_again() {
+        let (s, f) = shared("restart");
+        let past = now_ms() - 3_600_000;
+        let a = target("01a20e75-4e22-7261-8049-a4e04ff73ddb", past - 1000, Some(past));
+        s.lock().unwrap().start_job(&hit_key(&a), false);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&f).unwrap().permissions()) & 0o777, 0o600);
+        let r = Resumer::load(f.clone());
+        let v = r.view(&a);
+        assert_eq!(v.status, "retry");
+        assert!(v.due_ms.unwrap() > now_ms());
+        // old settings files know nothing of the notifications: on
+        std::fs::write(&f, r#"{"settings":{"mode":"always","threshold":80}}"#).unwrap();
+        let st = Resumer::load(f.clone()).settings();
+        assert!(st.notify_waiting && st.notify_done && st.reopen_claude);
+        // an unreadable file is set aside, not overwritten
+        std::fs::write(&f, "{").unwrap();
+        assert_eq!(Resumer::load(f.clone()).settings().mode, "ask");
+        assert!(f.with_extension("json.broken").is_file());
+        let _ = std::fs::remove_file(f.with_extension("json.broken"));
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn a_lost_connection_waits_for_the_internet() {
+        let (s, f) = shared("net");
+        assert!(s.lock().unwrap().set_settings("always", 80));
+        s.lock().unwrap().reach = |_| false;
+        let mut a = target("01a20e75-4e22-7261-8049-a4e04ff73ddb", now_ms() - 70_000, None);
+        a.limit.kind = "net";
+        let wait = || std::thread::sleep(Duration::from_millis(150));
+        for _ in 0..3 { tick(&s, vec![a.clone()]); wait(); }
+        { // offline: nothing sent, and the next check is put off
+            let r = s.lock().unwrap();
+            assert!(r.stored.jobs.is_empty());
+            assert_eq!(r.probes["codex"].fails, 1);
+            assert!(r.view(&a).net);
+        }
+        { let mut r = s.lock().unwrap(); r.reach = |_| true; r.probes.get_mut("codex").unwrap().next_ms = 0; }
+        for _ in 0..2 { tick(&s, vec![a.clone()]); wait(); }
+        assert_eq!(s.lock().unwrap().view(&a).status, "skipped"); // sent for: the (missing) test log says it went on
+        // Codex logs a failed try as a new stop: it waits longer than the first
+        let mut b = a.clone();
+        b.limit.at_ms = now_ms();
+        assert_eq!(s.lock().unwrap().due(&b) - b.limit.at_ms, 2 * 60_000);
+        // a send that failed on the connection does not use up the tries for the limit
+        let mut r = s.lock().unwrap();
+        let l = target("01a20fbf-f5d5-75d3-aeb0-1c46dd191de2", now_ms() - 1000, Some(now_ms() - 500));
+        for _ in 0..3 { r.start_job(&hit_key(&l), false); r.net_failed(&hit_key(&l)); }
+        let j = r.stored.jobs[&hit_key(&l)].clone();
+        assert_eq!((j.status.as_str(), j.tries, j.net_tries, j.net), ("retry", 0, 3, true));
+        assert_eq!((net_wait(1), net_wait(9)), (2 * 60_000, 30 * 60_000));
+        drop(r);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn only_the_tools_own_errors_count() {
+        let said = r#"{"type":"result","is_error":false,"result":"the usage limit page says: not logged in"}"#;
+        assert_eq!(tool_errors("claude", said), None);
+        assert_eq!(tool_errors("claude", r#"{"type":"result","is_error":true,"result":"You've hit your limit"}"#).as_deref(), Some("You've hit your limit"));
+        let codex = "{\"type\":\"item.completed\",\"item\":{\"text\":\"usage limit\"}}\n{\"type\":\"error\",\"message\":\"Reconnecting... 1/5\"}\n{\"type\":\"turn.completed\"}";
+        assert_eq!(tool_errors("codex", codex), None);
+        assert_eq!(tool_errors("codex", r#"{"type":"turn.failed","error":{"message":"stream disconnected before completion"}}"#).as_deref(), Some("stream disconnected before completion"));
+        assert!(live::net_error("stream disconnected before completion") && !live::net_error("You've hit your usage limit"));
+    }
+
+    #[test]
+    fn an_approval_outlives_the_stop() {
+        let (s, f) = shared("approval");
+        let mut r = s.lock().unwrap();
+        let id = "01a20e75-4e22-7261-8049-a4e04ff73ddb";
+        assert!(!r.auto_resumes("codex", id));
+        assert!(r.set_approval("codex", id, Some(true)));
+        let a = target(id, 1000, Some(2000));
+        r.set_job(&hit_key(&a), "done", None, None, true);
+        assert!(r.auto_resumes("codex", id));
+        assert_eq!(r.view(&target(id, now_ms(), Some(now_ms() + 60_000))).approved, Some(true)); // the next stop too
+        assert!(r.set_settings("always", 80) && !r.auto_resumes("codex", id)); // everything continues: no badge
+        assert!(r.set_switch("done", false) && !r.settings().notify_done && !r.set_switch("x", true));
+        let _ = std::fs::remove_file(&f);
     }
 
     #[test]
@@ -609,6 +1075,31 @@ mod tests {
         let c = target("01a20fbf-0000-75d3-aeb0-1c46dd191de2", now_ms(), Some(now_ms() + 3_600_000));
         tick(&shared, vec![c.clone()]);
         assert!(shared.lock().unwrap().view(&c).due_ms.unwrap() > now_ms());
+        // called off: nothing is sent even once its time has come, and it survives a restart; called back on, it is
+        // planned again. Another hit of the same conversation is not affected.
+        let d = target("01a20fbf-1111-75d3-aeb0-1c46dd191de2", past - 1000, Some(past));
+        assert!(shared.lock().unwrap().set_cancelled(&d, true));
+        tick(&shared, vec![d.clone()]);
+        std::thread::sleep(Duration::from_millis(100));
+        let again = Resumer::load(f.clone()).view(&d);
+        assert_eq!((again.status.as_str(), again.due_ms), ("cancelled", Some(shared.lock().unwrap().due(&d))));
+        let d2 = target(&d.id, now_ms(), Some(now_ms() + 3_600_000));
+        assert_eq!(shared.lock().unwrap().view(&d2).status, "waiting");
+        assert!(shared.lock().unwrap().set_cancelled(&d, false));
+        assert!(!shared.lock().unwrap().set_cancelled(&d, false)); // nothing left to call back on
+        tick(&shared, vec![d.clone()]);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(shared.lock().unwrap().stored.jobs[&hit_key(&d)].tries, 1);
+        // too late once it is being sent
+        shared.lock().unwrap().set_job(&hit_key(&d), "running", None, None, false);
+        assert!(!shared.lock().unwrap().set_cancelled(&d, true));
+        // "ask": calling off forgets the yes (the next hit asks again), calling back on is a yes
+        assert!(shared.lock().unwrap().set_settings("ask", 80));
+        assert!(shared.lock().unwrap().set_approval("codex", &c.id, Some(true)));
+        assert!(shared.lock().unwrap().set_cancelled(&c, true));
+        assert_eq!(shared.lock().unwrap().view(&c).approved, None);
+        assert!(shared.lock().unwrap().set_cancelled(&c, false));
+        assert_eq!(shared.lock().unwrap().view(&c).approved, Some(true));
         // bad input is refused
         assert!(!shared.lock().unwrap().set_settings("never", 80));
         assert!(!shared.lock().unwrap().set_approval("codex", "../x", Some(true)));

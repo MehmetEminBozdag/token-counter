@@ -341,9 +341,11 @@ def _claude_usage_row(key, ts, model, u):
 
 # Another agent run from a shell (Orkestra lanes, codex exec, claude -p, agy, gemini). The conversation it starts is
 # nested under the conversation whose command was running when it began (see link_spawned).
-_SPAWN = (('agy', re.compile(r'(?:^|[\s/(;&|])(?:agy-lane\.sh|agy)\s')),
-          ('codex', re.compile(r'(?:^|[\s/(;&|])(?:codex-lane\.sh\s|codex\s+exec\b)')),
-          ('claude', re.compile(r'(?:^|[\s/(;&|])claude\s(?:.*\s)?(?:-p|--print)(?:\s|$)')),
+# `orkestra.py calistir` picks the tool from the job type, so it may start any of the three
+_LANE = r'(?:orkestra\.py["\']?|\$\{?O\}?["\']?)\s+calistir\b'
+_SPAWN = (('agy', re.compile(_LANE + r'|(?:^|[\s/(;&|])(?:agy-lane\.sh|agy)\s')),
+          ('codex', re.compile(_LANE + r'|(?:^|[\s/(;&|])(?:codex-lane\.sh\s|codex\s+exec\b)')),
+          ('claude', re.compile(_LANE + r'|(?:^|[\s/(;&|])(?:claude-lane\.sh\s|claude\s(?:.*\s)?(?:-p|--print)(?:\s|$))')),
           ('gemini', re.compile(r'(?:^|[\s/(;&|])gemini\s')))
 
 
@@ -370,6 +372,7 @@ def parse_claude_file(path):
     stem = os.path.basename(path)[:-len('.jsonl')] if path.endswith('.jsonl') else ''
     main_file = 'subagents' not in path.replace('\\', '/').split('/')
     fork_of, copied = None, []
+    continues = []   # sessions the Claude app carried on in this one after compacting them (`derived-from`, via compact)
     try:
         with open(path, 'rb') as f:
             for raw in f:
@@ -414,6 +417,12 @@ def parse_claude_file(path):
                     txt = _user_text(e)
                     if txt.strip():
                         entries.append(('u', None, e.get('timestamp') or '', txt, e.get('cwd'), e.get('gitBranch')))
+                elif t == 'derived-from':
+                    for x in e.get('sessions') or ():
+                        xid = x.get('id') if isinstance(x, dict) else None
+                        if (isinstance(xid, str) and xid and xid != stem and x.get('via') == 'compact'
+                                and x.get('type') == 'claude_code_session' and xid not in continues):
+                            continues.append(xid)
                 elif t == 'attachment':
                     q = _queued_prompt(e)
                     if q:
@@ -481,6 +490,8 @@ def parse_claude_file(path):
     if fork_of:
         out['forkOf'] = fork_of
         out['copied'] = sorted(set(copied))
+    if continues and main_file:
+        out['continues'] = continues
     return out
 
 
@@ -666,7 +677,8 @@ def parse_codex_file(path):
                 sid = p.get('id') or p.get('session_id') or sid
                 if isinstance(p.get('cwd'), str) and p['cwd']:
                     cwd = p['cwd']
-                if p.get('originator') == 'codex_exec':
+                # the Codex app's bundled CLI marks `codex exec` runs with source "exec", not originator "codex_exec"
+                if p.get('originator') == 'codex_exec' or p.get('source') == 'exec':
                     headless = True
                 git = p.get('git') if isinstance(p.get('git'), dict) else {}
                 if isinstance(git.get('branch'), str) and git['branch'].strip() and git['branch'].strip() != 'HEAD':
@@ -911,6 +923,10 @@ AG_PRICING_ALIASES = {'gemini-pro': 'gemini-3.1-pro', 'gemini-3-flash-a': 'gemin
 def _ag_canonical(key, display):
     if display:
         low = display.lower()
+        g4 = re.search(r'gemini 4 (neon|carbon|hydrogen|argon)\b(?:.*\b(xhigh|extra|high|medium|low)\b)?', low)
+        if g4:   # "Gemini 4 Neon (High)" -> gemini-4-neon-high (agy models kimlikleri)
+            lvl = {'extra': 'xhigh'}.get(g4.group(2), g4.group(2))
+            return 'gemini-4-%s%s' % (g4.group(1), '-' + lvl if lvl else '')
         for name, tag in (('3.5 flash', 'gemini-3.5-flash'), ('3.1 pro', 'gemini-3.1-pro')):
             if name in low:
                 for lvl in (('high', 'medium', 'low') if tag.endswith('flash') else ('high', 'low')):
@@ -929,7 +945,7 @@ def _ag_canonical(key, display):
 def ag_pricing_model(model):
     if not model:
         return 'unknown'
-    m = re.sub(r'-(high|medium|low|agent)$', '', model)
+    m = re.sub(r'-(xhigh|high|medium|low|agent)$', '', model)
     return AG_PRICING_ALIASES.get(m, m)
 
 
@@ -1169,19 +1185,23 @@ def build(cache, project_of, hourly=None, limit_est=None):
     rows: [day, tool, model, project, sessionId, calls, input, output, cacheWrite, cacheRead, costUSD, unpricedCalls,
            compressed, branch]  (compressed = 1 when read from a Codex .jsonl.zst, which CodeBurn's fresh parse skips;
            branch = git branch of the call, '' when unknown or the tool records none)
-    sessions: {sessionId: {tool, project, title, start, end, forkOf?, parent? (session whose command started it), activeMs? (Antigravity)}}
+    sessions: {sessionId: {tool, project, title, start, end, forkOf?, parent? (session whose command started it), activeMs? (Antigravity),
+      continues? (Claude sessions compacted into this one by the app: the UI folds them in)}}
     hourly: optional dict filled with today's calls by local hour (same dedup and day rules as rows; a call counts in
             the hour of its own timestamp, inside the day its row belongs to):
             {'day': 'YYYY-MM-DD', 'rows': [[hour, tool, model, calls, input, output, cacheWrite, cacheRead, cost, compressed]]}
     """
     version = _code_version()
     if cache.get('v') != version:
-        # Code or prices changed: re-parse what is on disk, but keep the parsed history of files that are gone.
-        kept = {p: e for p, e in (cache.get('files') or {}).items()
-                if not os.path.exists(p) and e.get('fmt') == LEDGER_FORMAT}
+        # Code or prices changed: re-parse what is on disk, but keep the parsed history of files that are gone. Entries
+        # in another data format cannot be read here; they are set aside, not dropped (often the only copy).
+        gone = {p: e for p, e in {**(cache.get('unread') or {}), **(cache.get('files') or {})}.items() if not os.path.exists(p)}
+        unread = {p: e for p, e in gone.items() if e.get('fmt') != LEDGER_FORMAT}
         cache.clear()
         cache['v'] = version
-        cache['files'] = kept
+        cache['files'] = {p: e for p, e in gone.items() if p not in unread}
+        if unread:
+            cache['unread'] = unread
     files = cache['files']
     alive = set()
     buckets, sessions = {}, {}
@@ -1287,6 +1307,8 @@ def build(cache, project_of, hourly=None, limit_est=None):
             touch(tsid, 'claude', project, '', kept[-1][1])
         if fork_of and sid in sessions:
             sessions[sid]['forkOf'] = fork_of
+        if data.get('continues') and not is_sub and sid in sessions:
+            sessions[sid]['continues'] = data['continues']
         spawns.extend((sid, r) for r in data.get('spawns') or ())
         if data.get('headless') and not is_sub:
             heads[sid] = 'claude'

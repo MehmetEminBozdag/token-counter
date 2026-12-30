@@ -3,7 +3,7 @@ import { useApp } from '../App'
 import { RankList, Sankey, StackedBars } from '../components/charts'
 import { Panel } from '../components/ui'
 import { daily, hourly, flows, groupBy, totals } from '../lib/aggregate'
-import { compact, duration, pct, usd } from '../lib/format'
+import { compact, duration, pct, usageCost } from '../lib/format'
 import { t } from '../lib/i18n'
 import { familyOf, modelLabel, projectColor } from '../lib/models'
 
@@ -26,13 +26,13 @@ export function Spend() {
   return (
     <div className="body">
       <div className="grid2">
-        <Panel title={t(hours ? 'sp.hourlyByModel' : 'sp.dailyByModel')} right={<span>{usd(tot.usd)}</span>}>
+        <Panel title={t(hours ? 'sp.hourlyByModel' : 'sp.dailyByModel')} right={<span>{usageCost(tot)}</span>}>
           <StackedBars days={hours ?? days} hours={!!hours} height={190} />
         </Panel>
         <Panel title={t('sp.byProject')} right={<span>{projects.length}</span>}>
           <div className="scroll">
             <RankList max={30} onClick={k => go('sessions', undefined, k)}
-              items={projects.map(g => ({ key: g.key, label: g.key, value: g.usd, color: projectColor(g.key),
+              items={projects.map(g => ({ key: g.key, label: g.key, value: g, color: projectColor(g.key),
                 sub: `${g.sessions} ${t('sessions').toLowerCase()} · ${compact(g.tokens)} tok · ${duration(g.activeSec)}` }))} />
           </div>
         </Panel>
@@ -46,7 +46,7 @@ export function Spend() {
             <RankList max={30} onClick={k => go('sessions', undefined, k.split('\u0000')[0])}
               items={branches.map(g => {
                 const [project, branch] = g.key.split('\u0000')
-                return { key: g.key, label: branch, value: g.usd, color: projectColor(project),
+                return { key: g.key, label: branch, value: g, color: projectColor(project),
                   sub: `${project} · ${g.sessions} ${t('sessions').toLowerCase()} · ${compact(g.tokens)} tok` }
               })} />
           </div>
@@ -58,7 +58,7 @@ export function Spend() {
             <div className="li" key={g.key}>
               <i className={'mdot t-' + g.key} />
               <div className="lx"><b>{t('tool.' + g.key)}</b><span>{g.sessions} {t('sessions').toLowerCase()} · {compact(g.tokens)} tok · {duration(g.activeSec)}</span></div>
-              <span className="val">{usd(g.usd)}<small>{pct(tot.usd ? g.usd / tot.usd : 0)}</small></span>
+              <span className="val">{usageCost(g)}<small>{pct(tot.unpriced ? null : tot.usd ? g.usd / tot.usd : 0)}</small></span>
             </div>
           ))}
         </Panel>
@@ -66,7 +66,7 @@ export function Spend() {
           {efforts.map(g => (
             <div className="li" key={g.key}>
               <div className="lx"><b>{g.key}</b><span>{g.sessions} {t('sessions').toLowerCase()} · {compact(g.tokens)} tok</span></div>
-              <span className="val">{usd(g.usd)}<small>{pct(tot.usd ? g.usd / tot.usd : 0)}</small></span>
+              <span className="val">{usageCost(g)}<small>{pct(tot.unpriced ? null : tot.usd ? g.usd / tot.usd : 0)}</small></span>
             </div>
           ))}
         </Panel>

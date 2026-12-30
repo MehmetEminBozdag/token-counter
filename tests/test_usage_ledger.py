@@ -271,6 +271,9 @@ class LedgerTest(unittest.TestCase):
         # codex exec started by the lane while it ran -> under P
         self.codex_file('rollout-2026-11-01T10-00-10-C1.jsonl', [
             meta('C1', '2026-11-01T10:00:10Z', {'originator': 'codex_exec'}), tc('2026-11-01T10:00:20Z', t1, t1)])
+        # the Codex app's bundled CLI: originator is the app's, the run is marked by source "exec"
+        self.codex_file('rollout-2026-11-01T10-00-30-C5.jsonl', [
+            meta('C5', '2026-11-01T10:00:30Z', {'originator': 'Codex Desktop', 'source': 'exec'}), tc('2026-11-01T10:00:40Z', t1, t1)])
         # the same kind of run a day later, nothing running then -> stays on its own
         self.codex_file('rollout-2026-11-02T10-00-00-C2.jsonl', [
             meta('C2', '2026-11-02T10:00:00Z', {'originator': 'codex_exec'}), tc('2026-11-02T10:00:20Z', t1, t1)], '2026/11/02')
@@ -291,6 +294,7 @@ class LedgerTest(unittest.TestCase):
             dict(user('2026-11-01T12:00:06Z', 'hi'), promptSource='sdk', clientPlatform='desktop'), asst('2026-11-01T12:00:08Z', 'd1')])
         rows, sessions, _, _ = self.build()
         self.assertEqual(sessions['C1'].get('parent'), 'P')
+        self.assertEqual(sessions['C5'].get('parent'), 'P')
         self.assertEqual(sessions['H'].get('parent'), 'C4')
         for sid in ('C2', 'C3', 'D', 'P', 'C4'):
             self.assertNotIn('parent', sessions[sid], sid)

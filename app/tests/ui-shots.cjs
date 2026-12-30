@@ -23,7 +23,12 @@ const SECTIONS = ['overview', 'sessions', 'spend', 'optimize', 'models', 'compar
     if (!f.startsWith(DIST) || !fs.existsSync(f)) return route.fulfill({ status: 404, body: '' })
     route.fulfill({ status: 200, contentType: TYPES[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) })
   })
-  await ctx.addInitScript(s => { window.__TC_SNAPSHOT__ = JSON.parse(s) }, snap)
+  await ctx.addInitScript(s => {
+    window.__TC_SNAPSHOT__ = JSON.parse(s)
+    // the newest conversation has a lasting approval (badge on the Sessions page)
+    const last = window.__TC_SNAPSHOT__.sessions.reduce((a, b) => (Date.parse(b.end) > Date.parse(a.end) ? b : a))
+    window.__TC_RESUME__ = { mode: 'ask', threshold: 80, approvals: { [`${last.tool}:${last.id}`]: true }, notifyWaiting: true, notifyDone: false, reopenClaude: true }
+  }, snap)
   const page = await ctx.newPage()
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
@@ -57,19 +62,21 @@ const SECTIONS = ['overview', 'sessions', 'spend', 'optimize', 'models', 'compar
   const now = Date.now()
   const live = [
     { id: 'w', tool: 'claude', title: 'Plan the release', project: 'token-counter', state: 'waiting', updatedMs: now - 40e3, endedMs: null, waitingFor: 'AskUserQuestion', openable: true, appRead: null },
-    { id: 'r', tool: 'codex', title: 'Fix flaky tests', project: 'api', state: 'running', updatedMs: now - 5e3, endedMs: null, waitingFor: null, openable: true, appRead: null },
+    { id: 'r', tool: 'codex', title: 'Fix flaky tests', project: 'api', state: 'running', autoResume: true, updatedMs: now - 5e3, endedMs: null, turnMs: now - 313e3, waitingFor: null, openable: true, appRead: null },
     // turn ended, but a background subagent and a lane still work: the conversation shows running, the busy ones stay open
     { id: 'a', tool: 'claude', title: 'PCB design (fork)', project: 'hardware', state: 'running', updatedMs: now - 8e3, endedMs: now - 60e3, waitingFor: null, openable: true, appRead: null,
       subs: [{ id: 'a1', tool: 'claude', title: 'Critical review of the divider', state: 'running', updatedMs: now - 8e3, kind: 'agent' },
              { id: 'a2', tool: 'codex', title: 'LTspice charge simulation', state: 'running', updatedMs: now - 20e3, kind: 'run' },
              { id: 'a3', tool: 'codex', title: 'BOM update', state: 'done', updatedMs: now - 600e3, kind: 'run' }] },
-    { id: 'u', tool: 'claude', title: 'Review the landing page', project: 'site', state: 'done', updatedMs: now - 120e3, endedMs: now - 120e3, waitingFor: null, openable: true, appRead: null,
+    { id: 'u', tool: 'claude', title: 'Review the landing page', project: 'site', state: 'done', updatedMs: now - 120e3, endedMs: now - 120e3, turnMs: now - 120e3 - 3900e3, waitingFor: null, openable: true, appRead: null,
       subs: [{ id: 'u1', tool: 'codex', title: '', state: 'done', updatedMs: now - 130e3, kind: 'run' },
              { id: 'u2', tool: 'claude', title: 'Review the landing page', state: 'idle', updatedMs: now - 86400e3, kind: 'copy' }] },
     { id: 'd', tool: 'codex', title: 'Old finished task', project: 'site', state: 'done', updatedMs: now - 5 * 86400e3, endedMs: now - 5 * 86400e3, waitingFor: null, openable: true, appRead: null },
     { id: 'i', tool: 'claude', title: 'Interrupted exploration', project: '~', state: 'idle', updatedMs: now - 3 * 3600e3, endedMs: null, waitingFor: null, openable: true, appRead: null },
+    { id: 'n', tool: 'claude', title: 'A task with a rather long name that the connection cut off', project: 'site', state: 'done', updatedMs: now - 600e3, endedMs: now - 600e3, waitingFor: null, openable: true, appRead: null, autoResume: true,
+      limit: { kind: 'net', atMs: now - 600e3, resetsMs: null, text: '' }, resume: { mode: 'ask', approved: true, dueMs: now - 540e3, status: 'waiting', detail: null, net: true } },
   ]
-  await ctx.addInitScript(([l, base]) => { window.__TC_LIVE__ = l; localStorage.setItem('tc.readBaseline', String(base)) }, [live, now - 3600e3])
+  await ctx.addInitScript(([l, base]) => { window.__TC_LIVE__ = l; window.__TC_ARROW__ = 210; localStorage.setItem('tc.readBaseline', String(base)) }, [live, now - 3600e3])
   await page.setViewportSize({ width: 380, height: 680 })
   await page.goto(ORIGIN + '/index.html#tray')
   // tray-on-desktop: a patterned page background shows that the window around the rounded panel is transparent

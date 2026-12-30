@@ -18,7 +18,14 @@ for g in groups:
     parts = []
     for b in g.get('buckets', []):
         w = {'weekly': 'hafta', '5h': '5s'}.get(b.get('window'), b.get('window'))
-        t = datetime.datetime.fromisoformat(b['reset_time'].replace('Z', '+00:00')).astimezone()
-        parts.append(f"{w} %{b['remaining_fraction'] * 100:.0f} kalan (sıfırlanma {t:%d %b %H:%M})")
+        # dolmamış pencerede agy sıfırlanma saati ya da oran vermeyebilir (2026-12-15: reset_time yoktu)
+        kalan = b.get('remaining_fraction')
+        oran = f"%{kalan * 100:.0f} kalan" if isinstance(kalan, (int, float)) else "kalan bilinmiyor"
+        try:
+            t = datetime.datetime.fromisoformat(b['reset_time'].replace('Z', '+00:00')).astimezone()
+            ne = f" (sıfırlanma {t:%d %b %H:%M})"
+        except (KeyError, TypeError, ValueError):
+            ne = ""
+        parts.append(f"{w} {oran}{ne}")
     print(f"  {g['name']}: " + " · ".join(parts))
 EOF

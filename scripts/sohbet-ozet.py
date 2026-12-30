@@ -8,7 +8,7 @@ Kaynaklar (yalnız okur):
   Yanıt yoksa çıktı bilinmez. Oturum kimlikli ~/.claude.json/telemetri ek kayıtları varsa kurtarılır.
 - Arşiv: ~/.claude/skills/orkestra/sohbet-arsivi.json. Claude Code kaydı silse de özet burada kalır.
 Süre: aktif = görevlerin toplamı; görev = istemden o görevin son kaydına kadar (iç boşluk en çok 30 dk sayılır).
-Model bitirdikten sonra yeni istemi beklerken geçen süre sayılmaz. Takvim = ilk-son kayıt.
+Modelin yeni istemi veya kullanım limitinin yenilenmesini beklediği süre sayılmaz. Takvim = ilk-son kayıt.
 Görev: kullanıcının her istemi; b/e = başlangıç/bitiş (epoch sn), a = aktif sn, t = token, c = çıktı token,
 n = araç çağrısı, m = istemin ilk 120 karakteri, x = tahmini (yalnız geçmiş).
 Proje: çalışma klasörü; ev dizininde açılan sohbette istem ve araç çağrılarında en çok geçen ~/dev/<proje>.
@@ -94,7 +94,8 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'api-tarifele
 
 
 API_SURUM = 'codeburn-uyum-v1'
-API_TARIH = _tarife_verisi.get('dogrulama', '2026-11-03')
+# Arayüzdeki tarih, tarife kümesindeki son güncellemeyi gösterir.
+API_TARIH = max(_tarife_verisi.get('dogrulama', '2026-11-03'), _tarife_verisi.get('codexDogrulama', ''))
 API_TARIFE_IZI = hashlib.sha256(json.dumps(_tarife_verisi, sort_keys=True).encode()).hexdigest()
 UZUN_BAGLAM_KURALLARI = _tarife_verisi.get('uzunBaglamKurallari', {})
 FALLBACK_TARIFELER = _tarife_verisi.get('fallbackTarifeler', {})
@@ -489,10 +490,15 @@ def agirlik(p):
     return p[0] + p[2] + 0.0256 * p[3] + 1.95 * p[1]
 
 
+def metin_satirlari(yol):
+    with open(yol, encoding='utf-8', errors='replace') as f:
+        yield from f
+
+
 def tokenlar(yol):
     """Alt ajan dosyası: {requestId: (zaman, [4 token])}, tekilleştirilmiş."""
     istek = {}
-    for l in open(yol, encoding='utf-8', errors='replace'):
+    for l in metin_satirlari(yol):
         if '"assistant"' not in l:
             continue
         try:
@@ -504,9 +510,42 @@ def tokenlar(yol):
     return istek
 
 
-def calisma_araliklari(z, ust=GOREV_UST):
-    """Sıralı kayıt zamanlarından çalışma aralıkları: ardışık iki kayıt arası en çok `ust` sn sayılır (görev kuralı)."""
-    return [(a, a + min(b - a, ust)) for a, b in zip(z, z[1:]) if b > a]
+class LimitBeklemeleri:
+    """Bir Claude kaydına ait duraklamalar. Ana sohbetle her ajan bağımsız çalışabilir."""
+    def __init__(self):
+        self.aralar = []
+        self.aday = None
+
+    def kaydet(self, d, t):
+        tip = d.get('type')
+        if not self.aralar or self.aralar[-1][1] is not None:
+            if tip == 'assistant' and d.get('isApiErrorMessage') and d.get('error') == 'rate_limit':
+                self.aralar.append((t, None))
+                self.aday = None
+            return
+        durdu = self.aralar[-1][0]
+        if t < durdu:
+            return
+        # Kuyruk ve görev bildirimleri çalışmayı başlatmaz. Devam istemini ancak başarılı
+        # yanıt doğrular; giriş hatası veya tekrar limit gelirse o deneme de beklemeye dahildir.
+        if tip == 'user' and not d.get('isCompactSummary') and d.get('promptSource') != 'system':
+            metin = kullanici_metni(d).lstrip()
+            if metin and not metin.startswith('<'):
+                self.aday = t
+        elif tip == 'assistant':
+            if d.get('isApiErrorMessage'):
+                self.aday = None
+            else:
+                self.aralar[-1] = (durdu, self.aday or t)
+
+    def ciftler(self, z):
+        """Durma ve devam da birer kayıt olduğu için aradaki ardışık çiftler tümüyle atlanır."""
+        for a, b in zip(z, z[1:]):
+            if b > a and (not self.aralar or not any(x <= a and (y is None or a < y) for x, y in self.aralar)):
+                yield a, b
+
+    def calisma_araliklari(self, z):
+        return [(a, min(b, a + GOREV_UST)) for a, b in self.ciftler(z)]
 
 
 def birlesim(araliklar):
@@ -560,8 +599,9 @@ def ozetle(yol, projeler):
     orkestra = senkron = False
     istek, modeller, metinler, gorevler, gorev = {}, {}, [], [], None   # istek: requestId -> (usage, görev)
     effortler, son_effort, istek_model = collections.Counter(), None, {}
+    bekleme = LimitBeklemeleri()
     cagri = collections.Counter()   # (araç, ad, model) -> adet: Agent/Task alt ajanları ve komutla çağrılan dış ajanlar
-    for l in open(yol, encoding='utf-8', errors='replace'):
+    for l in metin_satirlari(yol):
         try:
             d = json.loads(l)
         except ValueError:
@@ -596,6 +636,7 @@ def ozetle(yol, projeler):
                 gorev = {'b': t, 'z': [t], 'm': temiz[:120], 'arac': set()}
                 gorevler.append(gorev)
         if t:
+            bekleme.kaydet(d, t)
             zaman.append(t)
             if gorev and t >= gorev['b']:
                 gorev['z'].append(t)
@@ -662,12 +703,12 @@ def ozetle(yol, projeler):
                 fiyatli.append(fiyat)
                 fiyat_g[id(g_)] += fiyat
         zaman.sort()
-        aktif = sum(b - a for a, b in zip(zaman, zaman[1:]) if b - a <= BOSLUK)
         alt = {'adet': 0, 'toplam': 0}
         gorulen = set(istek)
         ajanlar = collections.defaultdict(list)   # görev -> alt ajanlar (süre, token, maliyet, çalışma aralıkları)
         for sub in alt_yollar:
             ai = {}
+            alt_bekleme = LimitBeklemeleri()
             az = []   # alt ajanın kayıt zamanları: çalıştığı süre
             with open(sub, encoding='utf-8', errors='replace') as f:
                 for line in f:
@@ -675,21 +716,23 @@ def ozetle(yol, projeler):
                         d = json.loads(line)
                     except ValueError:
                         continue
-                    if d.get('timestamp'):
-                        az.append(ts(d['timestamp']))
+                    at = ts(d.get('timestamp') or '')
+                    if at:
+                        alt_bekleme.kaydet(d, at)
+                        az.append(at)
                     m = d.get('message') or {}
                     rid = d.get('requestId') or m.get('id') or d.get('uuid')
                     if d.get('type') == 'assistant' and rid and rid not in gorulen:
                         old = ai.get(rid, ({}, None, 0))
-                        ai[rid] = ({**old[0], **(m.get('usage') or {})}, m.get('model') or old[1], ts(d.get('timestamp') or '') or old[2])
+                        ai[rid] = ({**old[0], **(m.get('usage') or {})}, m.get('model') or old[1], at or old[2])
             if ai:
                 alt['adet'] += 1
-            az = sorted(x for x in az if x)
+            az.sort()
             ag = next((g for g in reversed(gorevler) if az and g['b'] <= az[0]), None)
             aj = None
             if ag is not None and az:
                 ad, tur, amodel = alt_ajan_adi(sub)
-                ar = calisma_araliklari(az)
+                ar = alt_bekleme.calisma_araliklari(az)
                 aj = {'ad': ad, 'tur': tur, 'model': amodel, 'b': int(az[0]), 'e': int(az[-1]),
                       'a': int(sum(b - a for a, b in ar)), 't': 0, 'apiUSD': 0.0, '_ar': ar}
                 ajanlar[id(ag)].append(aj)
@@ -719,7 +762,7 @@ def ozetle(yol, projeler):
         for g in gorevler:
             z = sorted(g['z'])
             # süre = sohbetin ve alt ajanlarının çalıştığı zamanların birleşimi (paralel çalışma bir kez sayılır)
-            kendi = calisma_araliklari(z)
+            kendi = bekleme.calisma_araliklari(z)
             aj = sorted(ajanlar.get(id(g), ()), key=lambda x: x['b'])
             bir = birlesim(kendi + [r for x in aj for r in x['_ar']])
             go = {'b': int(z[0]), 'e': int(max([z[-1]] + [x['e'] for x in aj])), 'a': int(sum(b - a for a, b in bir)),
@@ -738,6 +781,8 @@ def ozetle(yol, projeler):
             g_out.append(go)
         if g_out:   # aktif = görev süreleri; istemler arası bekleme (model bitti, sen yazmadın) sayılmaz
             aktif = sum(g['a'] for g in g_out)
+        else:
+            aktif = sum(b - a for a, b in bekleme.ciftler(zaman) if b - a <= BOSLUK)
         proje, nasil = proje_bul(cwd, metinler, projeler)
         oid = os.path.basename(yol)[:-6]
         _dort[oid] = [gd[id(g)] for g in gorevler]
@@ -769,7 +814,7 @@ def gecmisten(haric, projeler):
     oturum, gorulen, tekil = collections.defaultdict(list), set(), set()
     modeller = collections.defaultdict(list)
     try:
-        for l in open(GECMIS, encoding='utf-8', errors='replace'):
+        for l in metin_satirlari(GECMIS):
             try:
                 d = json.loads(l)
             except ValueError:
@@ -826,10 +871,12 @@ def gecmisten(haric, projeler):
 
 
 CODEX = os.path.join(EV, '.codex')
+CODEX_DEVAM_MESAJLARI = ('Kullanım limiti yenilendi; kaldığın yerden devam et. (otomatik devam)',
+                         'İnternet bağlantısı koptuğu için yarım kaldın; bağlantı geri geldi, kaldığın yerden devam et. (otomatik devam)')
 CODEX_ENJEKTE = ('# AGENTS.md', '<environment_context', '<user_instructions', '<INSTRUCTIONS', '<permissions',
                  '<turn_aborted', '<user_shell_command', '<skill')
 CODEX_ILGILI = ('"session_meta"', '"turn_context"', 'task_started', 'task_complete', 'turn_aborted',
-                'token_usage_record', 'token_count', '"user"', 'function_call"', 'custom_tool_call"')
+                'token_usage_record', 'token_count', '"user"', '"user_message"', 'function_call"', 'custom_tool_call"')
 CODEX_OTOMATIK = ('automation_heartbeat_scheduled', 'exec')   # kullanıcının yazmadığı turlar
 CODEX_OTO_ISTEM = re.compile(r'^[\w-]+ \d{4}-\d{2}-\d{2}T\d{2}:\d{2}')   # eski otomasyon turu: "<ad> <zaman> ..." 
 _cdx_onbellek = {}
@@ -838,14 +885,19 @@ _cdx_onbellek = {}
 def codex_satirlari(yol):
     if yol.endswith('.zst'):   # arşivlenmiş oturum (Python 3.14 compression.zstd)
         from compression import zstd
-        return zstd.decompress(open(yol, 'rb').read()).decode('utf-8', 'replace').splitlines()
-    return open(yol, encoding='utf-8', errors='replace')
+        try:
+            with zstd.open(yol, 'rt', encoding='utf-8', errors='replace') as f:
+                yield from f
+        except (zstd.ZstdError, EOFError) as exc:
+            raise ValueError('Bozuk veya eksik Codex arşivi') from exc
+    else:
+        yield from metin_satirlari(yol)
 
 
 def codex_basliklari():
     b = {}
     try:
-        for l in open(os.path.join(CODEX, 'session_index.jsonl'), encoding='utf-8', errors='replace'):
+        for l in metin_satirlari(os.path.join(CODEX, 'session_index.jsonl')):
             try:
                 d = json.loads(l)
             except ValueError:
@@ -859,7 +911,7 @@ def codex_basliklari():
 
 def codex_ozetle(yol, projeler, basliklar):
     """Codex oturumu -> ('oturum', özet) | ('alt', ebeveyn-id, token) | None (exec/orkestra lane'i).
-    Görev = tur: task_started -> task_complete; süre doğrudan tur süresi. Token yanıt başına bir kez."""
+    Otomatik devamda çalışma ilk model etkinliğinde, diğer turlarda task_started ile başlar."""
     st = os.stat(yol)
     o = _cdx_onbellek.get(yol)
     if o and o[0] == st.st_mtime_ns and o[1] == st.st_size and len(o) > 3 and o[3] == analiz_cache_izi():
@@ -880,7 +932,8 @@ def codex_ozetle(yol, projeler, basliklar):
     def usage_gecerli(u):
         return isinstance(u, dict) and all(k in u and sayi(u[k]) for k in ('input_tokens', 'output_tokens')) and all(sayi(u.get(k, 0)) for k in ('cached_input_tokens', 'cache_write_input_tokens')) and u['input_tokens'] >= u.get('cached_input_tokens', 0) + u.get('cache_write_input_tokens', 0)
     for l in codex_satirlari(yol):
-        if not any(k in l for k in CODEX_ILGILI):
+        devam_bekliyor = gorev is not None and gorev.get('kuyruk')
+        if not any(k in l for k in CODEX_ILGILI) and not devam_bekliyor:
             continue
         try:
             d = json.loads(l)
@@ -891,6 +944,14 @@ def codex_ozetle(yol, projeler, basliklar):
             ilk, son = ilk or t, t
         tip, p = d.get('type'), d.get('payload') or {}
         alt = p.get('type') if isinstance(p, dict) else None
+        if devam_bekliyor and t and (
+                tip == 'token_usage_record'
+                or (tip == 'event_msg' and alt == 'item_completed' and
+                    (p.get('item') or {}).get('type') in ('AgentMessage', 'Reasoning', 'CommandExecution'))
+                or (tip == 'response_item' and (alt in ('reasoning', 'function_call', 'custom_tool_call')
+                    or (alt == 'message' and p.get('role') == 'assistant')))):
+            gorev['b'] = gorev['e'] = t
+            gorev['kuyruk'] = False
         if tip == 'session_meta' and meta is None:
             meta, cwd = p, p.get('cwd')
         elif tip == 'turn_context':
@@ -916,12 +977,19 @@ def codex_ozetle(yol, projeler, basliklar):
         elif tip == 'event_msg' and alt in ('task_complete', 'turn_aborted'):
             g = turlar.get(str(p.get('turn_id') or '')) or gorev
             if g and t and not g.get('atla'):
+                if g.pop('kuyruk', False):
+                    g['b'] = t  # hiç çalışmadan kapanan otomatik devam
                 g['e'] = t
+        elif tip == 'event_msg' and alt == 'user_message' and gorev and not gorev['m']:
+            if isinstance(p.get('message'), str) and p['message'].strip() in CODEX_DEVAM_MESAJLARI:
+                gorev['m'] = p['message'].strip()
+                gorev['kuyruk'] = True
         elif tip == 'response_item' and alt == 'message' and p.get('role') == 'user' and gorev and not gorev['m']:
             for c in p.get('content') or []:
                 x = c.get('text') or '' if isinstance(c, dict) else ''
                 if x.strip() and not x.lstrip().startswith(CODEX_ENJEKTE):
                     gorev['m'] = istem_temizle(x)[:120]
+                    gorev['kuyruk'] = x.strip() in CODEX_DEVAM_MESAJLARI
                     break
         elif tip == 'response_item' and alt in ('function_call', 'custom_tool_call') and gorev:
             gorev['n'] += 1
@@ -1035,7 +1103,7 @@ def codex_ozetle(yol, projeler, basliklar):
                 'altAjan': {'adet': 0, 'toplam': 0}, 'altAjanCagri': cagri_listesi(cagri), 'maliyetUSD': 0, 'maliyetGuncel': 0,
                 'apiTahminiUSD': round(sum(g['usd'] for g in gorevler), 6) if any(g['usd'] for g in gorevler) else None,
                 'apiFiyatsizIstek': sum(g['fiyatsiz'] for g in gorevler),
-                'apiFiyatKaynak': '2 Kasım 2026 standart API tarifesi; geçmiş fiyatı bilinmeyenler güncel karşılık, abonelik faturası değil',
+                'apiFiyatKaynak': f'Standart API tarifesi ({API_TARIH}), güncel karşılık, abonelik faturası değil',
                 'giris': meta.get('originator') or '', 'gorevler': g_out})
     if sonuc and sonuc[0] == 'oturum':
         api_alanlar(sonuc[1], [g['usd'] for g in gorevler if g['fiyatli']],
@@ -1153,7 +1221,30 @@ def tekillestir(canli):
     return out
 
 
-_arsiv = {'izi': None, 'veri': None}
+_arsiv = {'izi': None, 'veri': None, 'depo': None}
+
+
+def _yedek_modulu():
+    spec = importlib.util.spec_from_file_location('backup_store', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backup_store.py'))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def yedek_klasoru(yol, ad):
+    """Varsayılan yerdeki dosyanın yedeği uygulama veri klasöründe (deploy, skill klasörünü eşitlerken siler);
+    başka yere alınmış dosyanın yedeği kendi yanında durur."""
+    if os.path.dirname(yol) in (_ESKI_KURULU, _veri_dizini()):
+        return os.path.join(_veri_dizini(), 'backups', ad)
+    return os.path.join(os.path.dirname(yol), 'backups', ad)
+
+
+def arsiv_deposu():
+    return _yedek_modulu().Store(ARSIV, yedek_klasoru(ARSIV, 'session-archive'), lambda a: {sid: 1 for sid in a})
+
+
+def _arsiv_izi(arsiv):
+    return hashlib.sha1(json.dumps(arsiv, sort_keys=True).encode()).hexdigest()
 
 
 def hepsi():
@@ -1170,11 +1261,10 @@ def hepsi():
     canli = tekillestir(canli)
     canli.update(codex_hepsi(projeler))
     if _arsiv['veri'] is None:
-        try:
-            _arsiv['veri'] = json.load(open(ARSIV, encoding='utf-8'))
-        except (OSError, ValueError):
-            _arsiv['veri'] = {}
-    arsiv = _arsiv['veri']
+        _arsiv['depo'] = arsiv_deposu()
+        _arsiv['veri'] = _arsiv['depo'].load()   # bozuk dosyanın yerine son sağlam yedek; okunamayanın üzerine yazılmaz
+        _arsiv['izi'] = None if _arsiv['depo'].restored else _arsiv_izi(_arsiv['veri'])
+    arsiv, depo = _arsiv['veri'], _arsiv['depo']
     for sid, s in list(arsiv.items()):   # proje adları zamanla düzelir: eşlemeyi arşivde de uygula
         if s.get('projeNasil') == 'klasor' and s.get('proje') in TASINAN:
             s['proje'] = TASINAN[s['proje']]
@@ -1194,13 +1284,14 @@ def hepsi():
     arsiv.update(canli)                  # kayıt varsa her zaman o kazanır; silinen kayıt arşivde kalır
     for s in arsiv.values():
         codex_arsiv_fiyat(s)
-    izi = hashlib.sha1(json.dumps(arsiv, sort_keys=True).encode()).hexdigest()
+    izi = _arsiv_izi(arsiv)
     if izi != _arsiv['izi']:
-        os.makedirs(os.path.dirname(ARSIV), mode=0o700, exist_ok=True)
-        tmp = ARSIV + '.tmp'
-        json.dump(arsiv, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False)
-        os.replace(tmp, ARSIV)
+        depo.save(arsiv)
         _arsiv['izi'] = izi
+    try:
+        depo.backup(arsiv)
+    except OSError:
+        pass                             # yedek alınamadı (disk dolu…): bir sonraki yenilemede yeniden denenir
     return sorted(arsiv.values(), key=lambda s: s['bitisAt'], reverse=True)
 
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildRows, daily, filterRows, flows, groupBy, monthPace, periodRange, streak, totals, wasteGroups } from './aggregate'
 import { applyFilters, sortRows, type Col } from '../components/table'
+import { runActiveSec } from './taskwork'
 import type { Session, Snapshot, UsageRow } from './types'
 
 const session = (id: string, over: Partial<Session>): Session => ({
@@ -28,6 +29,36 @@ const snap = (rows: UsageRow[], sessions: Session[] = []): Snapshot => ({
 })
 
 describe('buildRows (ledger)', () => {
+  it('distinguishes a paused child with no active time from missing historical data', () => {
+    const run = { session: session('child', { activeMs: 0 }), activeSec: 0, tokens: 0, usd: 0 }
+    expect(runActiveSec(run)).toBe(3600)
+    run.session.tasks = [{ start: Date.parse(run.session.start) / 1000, activeSec: 0, busy: [],
+      end: null, tokens: 0, output: 0, toolCalls: 0, prompt: '', effort: null, estimated: false, costUSD: 0, unpriced: 0, modelCosts: {} }]
+    expect(runActiveSec(run)).toBe(0)
+  })
+
+  it('folds a session the Claude app continued after compacting into the conversation that continues it', () => {
+    const task = (start: number) => ({ start, end: start + 60, activeSec: 60 }) as unknown as Session['tasks'][number]
+    const s = snap([row('2026-11-01', 'claude', 'm', 'p1', 'old', 3, 2), row('2026-11-05', 'claude', 'm', 'p1', 'new', 2, 1),
+      row('2026-11-05', 'claude', 'm', 'p1', 'run', 1, 0.5)],
+      [session('old', { title: 'Bug hunt', start: '2026-11-01T09:00:00Z', tasks: [task(100)], activeMs: 60000 }),
+       session('new', { title: 'Bug hunt', start: '2026-11-05T09:00:00Z', tasks: [task(900)], activeMs: 60000, forkTasks: 5 })])
+    s.usage!.sessions.new.continues = ['old']
+    s.usage!.sessions.run.parent = 'old'
+    const { rows, sessions, alias } = buildRows(s)
+    expect([...sessions.keys()].sort()).toEqual(['new', 'run'])
+    const n = sessions.get('new')!
+    expect(n.requests).toBe(5)
+    expect(n.costUSD).toBeCloseTo(3)
+    expect(n.tasks.map(t => t.start)).toEqual([100, 900])
+    expect(n.activeMs).toBe(120000)
+    expect(n.forkTasks).toBe(0)
+    expect(n.start).toBe('2026-11-01T09:00:00Z')
+    expect(sessions.get('run')!.parent).toBe('new')
+    expect(alias.get('old')).toBe('new')
+    expect(rows.every(r => r.session.id !== 'old')).toBe(true)
+  })
+
   const s = snap([
     row('2026-11-01', 'claude', 'claude-opus-5-5', 'p1', 'a', 3, 2.5),
     row('2026-11-02', 'claude', 'claude-haiku-5-5', 'p1', 'a', 2, 0.5),

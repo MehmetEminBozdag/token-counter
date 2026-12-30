@@ -62,6 +62,8 @@ class TokenCounterTest(unittest.TestCase):
         self.assertEqual(s['source'], 'log')
         self.assertEqual(s['tokens']['cacheRead'], 4)
         self.assertEqual(s['tasks'][0]['modelCosts']['gpt']['requests'], 1)
+        self.assertIsNone(s['tasks'][0]['busy'])
+        self.assertEqual(m._gorev({'ar': []})['busy'], [])
         self.assertIsNone(m.oturum({'sessionId': 'h', 'kaynak': 'gecmis'})['costUSD'])   # bilinmeyen ≠ 0
 
     def test_orkestra_kayitlari_bagimsiz_okuyucu(self):
@@ -90,6 +92,9 @@ class TokenCounterTest(unittest.TestCase):
         r = subprocess.run([sys.executable, '-I', str(CLI), 'version'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(json.loads(r.stdout)['schema'], 'token-counter/snapshot@2')
+        # the menu shows the core's version: it must follow the app's (it said 0.2.0 in 0.3.0)
+        app = json.loads((CLI.parents[1] / 'app' / 'package.json').read_text())['version']
+        self.assertEqual(json.loads(r.stdout)['version'], app)
         r = subprocess.run([sys.executable, '-I', str(CLI)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
 

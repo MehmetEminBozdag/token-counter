@@ -8,8 +8,8 @@ import { layoutTasks } from '../lib/timeline'
 import { familyActiveSec, runActiveSec, taskWork, type RunInfo, type TaskWork } from '../lib/taskwork'
 import { has, t } from '../lib/i18n'
 import { useLiveSessions } from '../lib/live'
-import { useResumeSettings } from '../lib/resume'
-import { LimitCards } from '../tray/Limits'
+import { setApproval, useResumeSettings } from '../lib/resume'
+import { AutoTag, LimitCards } from '../tray/Limits'
 import { familyOf, modelLabel, projectColor } from '../lib/models'
 import type { Session, Task } from '../lib/types'
 import { wasteTitle } from './Optimize'
@@ -27,11 +27,12 @@ export function ProjectName({ name }: { name: string }) {
 export function Sessions() {
   const { rows, sessions, focus, focusProject, snap } = useApp()
   const liveSessions = useLiveSessions()
-  const [resumeSettings] = useResumeSettings()
+  const [asked, setAsked] = useState(0)
+  const [resumeSettings] = useResumeSettings(asked)
   // a conversation and the runs nested under it (a running sub-run also marks its parent running)
   const liveById = useMemo(() => new Map(
     // a conversation stopped on the usage limit shows as "limited" until it continues
-    (liveSessions ?? []).flatMap(s => [[`${s.tool}:${s.id}`, s.limit ? 'limited' : s.state] as const,
+    (liveSessions ?? []).flatMap(s => [[`${s.tool}:${s.id}`, s.limit ? (s.limit.kind === 'net' ? 'cut' : 'limited') : s.state] as const,
       ...(s.subs ?? []).map(c => [`${c.tool}:${c.id}`, c.state] as const)]),
   ), [liveSessions])
   const [q, setQ] = useState('')
@@ -95,19 +96,23 @@ export function Sessions() {
     return needle ? list.filter(x => (x.session.title + ' ' + x.session.project).toLocaleLowerCase().includes(needle)) : list
   }, [rows, sessions, focus, q])
 
+  // approved in the modes that ask: stays on for later stops (in "always" mode everything continues, no badge)
+  const autoOn = (s: Session) => resumeSettings.mode !== 'always' && resumeSettings.approvals[`${s.tool}:${s.id}`] === true
+
   const cols = useMemo<Col<Item>[]>(() => [
     { id: 'title', label: t('nav.sessions'), kind: 'text', filter: false, width: '30%', value: x => x.session.title, className: 'title',
       title: x => x.session.title,
       render: ({ session, forks, subs }) => {
         const state = [session, ...forks.map(f => f.session), ...subs.map(f => f.session)].map(s => liveById.get(`${s.tool}:${s.id}`))
           .reduce<string | undefined>((a, st) => (a === 'running' || a === 'waiting' ? a
-          : st === 'running' || st === 'waiting' || st === 'limited' ? st : a), undefined)
+          : st === 'running' || st === 'waiting' || st === 'limited' || st === 'cut' ? st : a), undefined)
         return <span className="cell">
           <i className={'mdot t-' + session.tool} title={t('tool.' + session.tool)} />
           <span className={session.title ? undefined : 'dim'}>{session.title || t('se.untitled')}</span>
           {forks.length > 0 && <span className="fork-n" title={t('se.forksHint')}>⑂ {forks.length}</span>}
           {subs.length > 0 && <span className="fork-n sub-n" title={t('se.subsHint')}>↳ {subs.length}</span>}
           <LiveTag state={state} />
+          {autoOn(session) && <AutoTag onOff={() => void setApproval(session.tool, session.id, null).then(() => setAsked(n => n + 1))} />}
         </span>
       } },
     { id: 'project', label: t('project'), kind: 'cat', width: '14%', value: x => x.session.project || '—', className: 'title',
@@ -122,7 +127,7 @@ export function Sessions() {
     { id: 'tokens', label: t('tokens'), kind: 'num', width: '8%', value: x => x.tokens, render: x => compact(x.tokens), fmt: v => compact(v) },
     { id: 'cost', label: t('cost'), kind: 'num', width: '8%', value: x => x.usd, render: x => usd(x.usd), fmt: v => usd(v) },
     { id: 'last', label: t('se.last'), kind: 'num', width: '10%', value: x => x.lastTs, render: x => <span className="dim">{dateTime(x.lastTs)}</span> },
-  ], [liveById])
+  ], [liveById, resumeSettings])
 
   const projects = useMemo(() => [...new Set(sessionsIn(rows).map(x => x.session.project || '—'))].sort((a, b) => a.localeCompare(b)), [rows])
   const shown = useMemo(() => applyFilters(items, cols, filters), [items, cols, filters])
@@ -170,6 +175,7 @@ export function Sessions() {
 }
 
 function LiveTag({ state }: { state?: string }) {
+  if (state === 'cut') return <span className="session-live limited">{t('rs.netTag')}</span>
   if (state === 'limited') return <span className="session-live limited">{t('rs.tag')}</span>
   if (state !== 'running' && state !== 'waiting') return null
   return (

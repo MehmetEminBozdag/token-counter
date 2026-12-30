@@ -3,7 +3,7 @@
 (SKILL.md bölüm 1'den taşındı; yalnız dosya yoksa oku.)
 
 - `.claude/orkestra.md` yoksa asıl göreve geçmeden önce oluştur:
-  1 keşif lane'i (agy `gemini-3.8-flash-high` read-only ya da Codex luna low; projede gizli veri olabileceğinden
+  1 keşif lane'i (agy `gemini-4-hydrogen-medium` read-only ya da Codex luna low; projede gizli veri olabileceğinden
   emin değilsen Claude `sonnet` low) → klasör yapısı, giriş noktası, test/çalıştırma komutu, README/CLAUDE.md
   kuralları. Şablon: `~/.claude/skills/orkestra/orkestra-sablon.md`. "Dokunulmaz", "Hassas" ve
   "Kim okuyabilir" bölümlerini öneri olarak doldur (yerel yollar için `.claude/settings.json`

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { dayKey, type DayBucket, type Flow } from '../lib/aggregate'
-import { dateShort, hourLabel, usd } from '../lib/format'
+import { dayKey, type DayBucket, type Flow, type Totals } from '../lib/aggregate'
+import { dateShort, hourLabel, usageCost, usd } from '../lib/format'
 import { t } from '../lib/i18n'
 import { FAMILY_ORDER, familyById } from '../lib/models'
 import { useTip } from './ui'
@@ -169,10 +169,10 @@ function fit(s: string, max: number): string {
 
 /** Ranked list with an inline share bar. */
 export function RankList({ items, onClick, max = 8 }: {
-  items: { key: string; label: string; sub?: string; value: number; dot?: string; color?: string }[]; onClick?: (k: string) => void; max?: number
+  items: { key: string; label: string; sub?: string; value: Pick<Totals, 'usd' | 'requests' | 'unpriced'>; dot?: string; color?: string }[]; onClick?: (k: string) => void; max?: number
 }) {
   const top = items.slice(0, max)
-  const hi = Math.max(...top.map(i => i.value), 0.0001)
+  const hi = Math.max(...top.map(i => i.value.usd), 0.0001)
   if (!top.length) return <div className="empty">{t('none.period')}</div>
   return (
     <div>
@@ -182,8 +182,8 @@ export function RankList({ items, onClick, max = 8 }: {
           {it.dot && <i className={'mdot ' + it.dot} />}
           {it.color && <i className="pdot" style={{ background: it.color }} />}
           <div className="lx"><b title={it.label}>{it.label}</b>{it.sub && <span>{it.sub}</span>}</div>
-          <div className="bar-in"><div className="track"><i style={{ width: `${(it.value / hi) * 100}%` }} /></div></div>
-          <span className="val">{usd(it.value)}</span>
+          <div className="bar-in"><div className="track"><i style={{ width: `${(it.value.usd / hi) * 100}%` }} /></div></div>
+          <span className="val">{usageCost(it.value)}</span>
         </div>
       ))}
     </div>

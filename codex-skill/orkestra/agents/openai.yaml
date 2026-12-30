@@ -1,0 +1,6 @@
+interface:
+  display_name: "Orkestra"
+  short_description: "İşi ucuz Codex ve Gemini hatlarına böler, denetler"
+  default_prompt: "Use $orkestra to split this job into bounded lanes and review the results."
+policy:
+  allow_implicit_invocation: false

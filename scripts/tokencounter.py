@@ -10,10 +10,10 @@ Kullanım:
   tokencounter.py version
 Çıkış kodları: 0 başarı, 2 kullanım hatası, 1 beklenmeyen hata (stderr'de tek satır JSON).
 """
-import argparse, datetime, glob, hashlib, importlib.util, json, os, re, sys, tempfile
+import argparse, datetime, glob, hashlib, importlib.util, json, os, re, sys
 sys.dont_write_bytecode = True   # kurulu skill klasörüne incelenemeyen .pyc bırakma
 
-SURUM = '0.2.0'
+SURUM = '0.3.0'   # = app/package.json version (the menu shows this one)
 SEMA = 'token-counter/snapshot@2'
 BURASI = os.path.dirname(os.path.abspath(__file__))
 _ONBELLEK_SURUM = 1
@@ -34,6 +34,7 @@ def _kaynak_yolu(*parcalar):
 ozet = _modul('sohbet_ozet', _kaynak_yolu('sohbet-ozet.py'))
 defter = _modul('usage_ledger', _kaynak_yolu('usage_ledger.py'))
 cb_aktar = _modul('codeburn_import', _kaynak_yolu('codeburn_import.py'))
+yedek = _modul('backup_store', _kaynak_yolu('backup_store.py'))
 
 
 def onbellek_yolu():
@@ -91,20 +92,7 @@ def onbellek_kaydet(yol):
             'claude': {k: list(v) for k, v in ozet._onbellek.items()},
             'codex': {k: list(v) for k, v in ozet._cdx_onbellek.items()},
             'dort': ozet._dort}
-    dizin = os.path.dirname(yol)
-    os.makedirs(dizin, mode=0o700, exist_ok=True)
-    fd, gecici = tempfile.mkstemp(prefix='.snapshot-', dir=dizin)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(veri, f, ensure_ascii=False, separators=(',', ':'))
-        os.chmod(gecici, 0o600)
-        os.replace(gecici, yol)
-    except BaseException:
-        try:
-            os.unlink(gecici)
-        except OSError:
-            pass
-        raise
+    yedek.atomic_write(yol, yedek.dump(veri))
 
 
 def _sayi(v):
@@ -138,7 +126,7 @@ def _gorev(g):
             'modelCosts': _model_maliyet(g.get('apiModelMaliyetleri')),
             # süre ajanlar dahil (activeSec), sohbetin kendisi (ownActiveSec), çalışma aralıkları ve alt ajanlar
             'ownActiveSec': g.get('ao') if g.get('ao') is not None else (g.get('a') or 0),
-            'busy': g.get('ar') or None,
+            'busy': g.get('ar'),  # [] ölçülen sıfır süre, None eski kayıtta bilgi yok
             'agents': [{'name': x.get('ad') or '', 'type': x.get('tur') or '', 'model': x.get('model') or '',
                         'start': x.get('b'), 'end': x.get('e'), 'activeSec': x.get('a') or 0,
                         'tokens': x.get('t') or 0, 'costUSD': _sayi(x.get('apiUSD'))} for x in g.get('aj') or ()]}
@@ -220,8 +208,13 @@ def codex_limitleri():
     Son değişen dosyanın değil, son 20 dosyadaki en yeni ölçümün alınması gerekir: bir alt ajanın kaydı üst konuşmayla
     aynı anda kapanır ama son ölçümü daha eskidir (%64 göründü, gerçekte %100'de kesilmişti). Limit dolunca Codex
     yüzdesiz bir "premium" kaydı yazar; yüzdesi olan son kayıt sayılır."""
-    dosyalar = sorted(glob.glob(os.path.join(ozet.EV, '.codex/sessions/**/*.jsonl'), recursive=True),
-                      key=lambda y: os.path.getmtime(y), reverse=True)[:20]
+    def zaman(yol):
+        try:
+            return os.path.getmtime(yol)
+        except OSError:   # tarama ile sıralama arasında silinmiş ya da taşınmış
+            return 0
+    dosyalar = sorted(glob.glob(os.path.join(defter.codex_home(), 'sessions/**/*.jsonl'), recursive=True),
+                      key=zaman, reverse=True)[:20]
     en_yeni = None
     for yol in dosyalar:
         son = None
@@ -335,23 +328,6 @@ def defter_yolu():
     return os.path.join(ozet._veri_dizini(), 'usage-ledger.json')
 
 
-def _atomik_yaz(yol, veri):
-    dizin = os.path.dirname(yol)
-    os.makedirs(dizin, mode=0o700, exist_ok=True)
-    fd, gecici = tempfile.mkstemp(prefix='.ledger-', dir=dizin)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(veri, f, ensure_ascii=False, separators=(',', ':'))
-        os.chmod(gecici, 0o600)
-        os.replace(gecici, yol)
-    except BaseException:
-        try:
-            os.unlink(gecici)
-        except OSError:
-            pass
-        raise
-
-
 def _proje_bulucu():
     projeler = ozet.dev_projeleri()
     on_ek = re.sub(r'[^A-Za-z0-9]', '-', ozet.DEV) + '-'
@@ -365,26 +341,35 @@ def _proje_bulucu():
     return bul
 
 
-def _defter_yukle():
+def _defter_kayitlari(d):
+    """Oturum dosyası -> çağrı sayısı. Ad yolsuz ve uzantısız: arşive taşınan ya da .zst olan kayıt kayıp sayılmaz."""
+    say = {}
+    for yol, e in {**(d.get('unread') or {}), **(d.get('files') or {})}.items():
+        v = e.get('data') or {}
+        n = sum(len(t) for t in v['turns']) if 'turns' in v else len(v.get('calls') or ())
+        ad = os.path.basename(yol).split('.')[0]
+        if n:
+            say[ad] = max(n, say.get(ad, 0))
+    return say
+
+
+def defter_deposu():
     yol = defter_yolu()
-    try:
-        if os.path.isfile(yol) and not os.path.islink(yol):
-            with open(yol, encoding='utf-8') as f:
-                return json.load(f)
-    except (OSError, ValueError):
-        pass
-    return {}
+    return yedek.Store(yol, ozet.yedek_klasoru(yol, 'usage-ledger'), _defter_kayitlari)
 
 
 def kullanim(kalici=True):
     """CodeBurn hesap kurallarıyla çağrı defteri (usage_ledger.py): gün × araç × model × proje × oturum."""
-    yol = defter_yolu()
-    onbellek = _defter_yukle() if kalici else {}
+    depo = defter_deposu()
+    onbellek = depo.load()
+    if not kalici:
+        onbellek['v'] = None   # diskteki her kayıt yeniden okunur; ham kaydı silinmişler defterden sayılmaya devam eder
     saatlik, claude_limit = {}, {}
     satirlar, oturumlar, fiyatsiz = defter.build(onbellek, _proje_bulucu(), saatlik, claude_limit)
     if kalici:
         try:
-            _atomik_yaz(yol, onbellek)
+            depo.save(onbellek)
+            depo.backup(onbellek)
         except OSError:
             pass
     aktarim = cb_aktar.load(ozet._veri_dizini())
@@ -408,6 +393,39 @@ def kullanim(kalici=True):
     }
 
 
+def yedek_durumu():
+    """Ayarlar sayfası: yedek sayısı, boyutu, son yedek ve kaydı eksilen dönüm noktaları."""
+    return {ad: d.info() for ad, d in _depolar().items()}
+
+
+def _depolar():
+    return {'ledger': defter_deposu(), 'archive': ozet._arsiv['depo'] or ozet.arsiv_deposu()}
+
+
+def yedekten_ekle(ad, yedek_adi):
+    """Yedekte olup bugün olmayan kayıtları geri ekler; var olan hiçbir kaydı değiştirmez. Önce bugünkü hal yedeklenir."""
+    depo = _depolar()[ad]
+    simdi, eski = depo.load(), depo.read_backup(yedek_adi)
+    if eski is None:
+        raise ValueError('backup not readable: %s' % yedek_adi)
+    if not depo.writable:
+        raise ValueError('the current file cannot be read; nothing was changed')
+    depo.backup(simdi, force=True)
+    if ad == 'archive':
+        ek = {k: v for k, v in eski.items() if k not in simdi}
+        simdi.update(ek)
+    else:
+        var = _defter_kayitlari(simdi)
+        ek = {y: e for y, e in (eski.get('files') or {}).items() if y not in (simdi.get('files') or {})
+              and os.path.basename(y).split('.')[0] not in var}
+        # kayıtların biçimi korunur; okunamayan eski biçim 'unread' altında bekler
+        simdi.setdefault('files', {}).update({y: e for y, e in ek.items() if e.get('fmt') == defter.LEDGER_FORMAT})
+        if any(e.get('fmt') != defter.LEDGER_FORMAT for e in ek.values()):
+            simdi.setdefault('unread', {}).update({y: e for y, e in ek.items() if e.get('fmt') != defter.LEDGER_FORMAT})
+    depo.save(simdi)
+    return len(ek)
+
+
 def snapshot(onbellekli=True):
     yol = onbellek_yolu()
     sicak = onbellekli and onbellek_yukle(yol)
@@ -428,6 +446,7 @@ def snapshot(onbellekli=True):
         'sessions': oturumlar,
         'limits': [x for x in (codex_limitleri(), claude_limit_tahmini(kul.get('claudeLimit'))) if x],
         'orkestra': {'records': orkestra_kayitlari()},
+        'backups': yedek_durumu(),
     }
 
 
@@ -439,15 +458,29 @@ def main(argv=None):
     s.add_argument('--no-cache', action='store_true')
     s.add_argument('--pretty', action='store_true')
     alt.add_parser('version')
+    alt.add_parser('backups', help='list the backups of the call ledger and the conversation archive')
+    rb = alt.add_parser('restore-backup', help='add back the records a backup has and the current file lacks')
+    rb.add_argument('store', choices=('ledger', 'archive'))
+    rb.add_argument('name', help='a name from `backups`')
     ia = alt.add_parser('import-codeburn', help='one-time: add CodeBurn day history missing from the ledger')
     ia.add_argument('--cache', help='CodeBurn daily-cache.v*.json (default: newest in ~/.cache/codeburn)')
     a = ap.parse_args(argv)
     if a.komut == 'version':
         print(json.dumps({'version': SURUM, 'schema': SEMA}))
         return 0
+    if a.komut == 'backups':
+        print(json.dumps({ad: dict(d.info(), folder=d.folder, names=d.names()) for ad, d in _depolar().items()}, indent=2))
+        return 0
+    if a.komut == 'restore-backup':
+        try:
+            print(json.dumps({'restored': yedekten_ekle(a.store, a.name)}))
+        except (OSError, ValueError) as e:
+            print(json.dumps({'error': type(e).__name__, 'message': str(e)[:300]}), file=sys.stderr)
+            return 1
+        return 0
     if a.komut == 'import-codeburn':
         try:
-            satirlar, _, _ = defter.build(_defter_yukle(), _proje_bulucu())
+            satirlar, _, _ = defter.build(defter_deposu().load(), _proje_bulucu())
             doc = cb_aktar.run(ozet._veri_dizini(), satirlar, a.cache)
         except Exception as e:
             print(json.dumps({'error': type(e).__name__, 'message': str(e)[:300]}), file=sys.stderr)

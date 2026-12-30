@@ -47,7 +47,8 @@ def bicim(x, birim=''):
 class Raw:
     def __init__(self, yol):
         self.yol = yol
-        b = open(yol, 'rb').read()
+        with open(yol, 'rb') as f:
+            b = f.read()
         utf16 = len(b) > 1 and b[1] == 0
         enc = 'utf-16-le' if utf16 else 'latin-1'
         for isaret in ('Binary:\n', 'Binary:\r\n', 'Values:\n', 'Values:\r\n'):   # -ascii çıktısı düz metin + CRLF
@@ -119,7 +120,8 @@ class Raw:
         log = os.path.splitext(self.yol)[0] + '.log'
         if not os.path.isfile(log):
             return []
-        b = open(log, 'rb').read()
+        with open(log, 'rb') as f:
+            b = f.read()
         metin = b.decode('utf-16-le' if len(b) > 1 and b[1] == 0 else 'latin-1', 'replace')
         return [s.strip()[6:].strip() for s in metin.splitlines() if s.strip().lower().startswith('.step')]
 

@@ -12,6 +12,36 @@ SPEC.loader.exec_module(ozet)
 
 
 class CodexFiyatTest(unittest.TestCase):
+    def test_astra_63_prices_match_ledger_at_both_context_tiers(self):
+        spec = importlib.util.spec_from_file_location('ledger', Path(__file__).parents[1] / 'scripts/usage_ledger.py')
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        for cached, rates in [(270_000, (8, 40, 10, .4)), (270_001, (16, 60, 20, .8))]:
+            counts = [1000, 100, 1000, cached]
+            for speed, multiplier in [('standard', 1), ('fast', 2)]:
+                expected = sum(n * rate for n, rate in zip(counts, rates)) * multiplier / 1e6
+                self.assertAlmostEqual(ozet.istek_fiyat('gpt-6.3-astra', counts, hiz=speed)[0], expected)
+                self.assertAlmostEqual(ledger.call_cost('gpt-6.3-astra', 'codex', *counts, speed=speed), expected)
+
+    def test_claude_56_and_haiku_55_prices_match_ledger(self):
+        spec = importlib.util.spec_from_file_location('ledger', Path(__file__).parents[1] / 'scripts/usage_ledger.py')
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        # girdi, çıktı, 5 dk yazma, 1 sa yazma, okuma ($/MTok): resmî fiyat sayfası, 2026-12-24
+        for model, cached, speed, rates in [
+                ('claude-opus-5-6', 900_000, 'standard', (4, 20, 5, 8, .2)),       # 1M pencerede tek fiyat
+                ('claude-opus-5-6', 1000, 'fast', (8, 40, 10, 16, .4)),
+                ('claude-sonnet-5-6', 1000, 'standard', (2, 10, 2.5, 4, .1)),
+                ('claude-opus-5', 1000, 'standard', (5, 25, 6.25, 10, .5)),
+                ('claude-fable-5-1', 1000, 'standard', (10, 50, 12.5, 20, .25)),
+                ('claude-haiku-5-5', 97_000, 'standard', (.1, .5, .125, .2, .01)),   # tam 100K: alt basamak
+                ('claude-haiku-5-5', 97_001, 'standard', (.5, 2.5, .625, 1, .05))]:
+            counts = [1000, 100, 2000, cached]                                       # yazmanın 500'ü 1 saatlik
+            expected = sum(n * r for n, r in zip((1000, 100, 1500, 500, cached), rates)) / 1e6
+            with self.subTest(model=model, cached=cached, speed=speed):
+                self.assertAlmostEqual(ozet.istek_fiyat(model, counts, 500, speed)[0], expected, 12)
+                self.assertAlmostEqual(ledger.call_cost(model, 'claude', *counts, speed=speed, cw1h=500), expected, 12)
+
     def test_cache_and_reasoning_are_not_counted_twice(self):
         # OpenAI input includes cached input; output already includes reasoning.
         with tempfile.TemporaryDirectory() as tmp:

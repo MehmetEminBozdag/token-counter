@@ -32,7 +32,7 @@ export function familyById(id: string): Family {
   return FAMILIES.find(x => x.f.id === id)?.f ?? OTHER
 }
 
-/** Short display name: claude-opus-5-5 → Opus 5.5, gpt-6.1-sol → GPT-6.1 Sol. */
+/** Short display name: claude-opus-5-6 → Opus 5.6, gpt-6.1-sol → GPT-6.1 Sol. */
 export function modelLabel(model: string): string {
   if (!model || model === 'unknown') return '—'
   const c = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?/i.exec(model)
@@ -40,6 +40,8 @@ export function modelLabel(model: string): string {
   if (model.includes(':')) { const [p, m] = model.split(':', 2); return `${modelLabel(m)} · ${p}` } // imported other tools
   const gm = /^gemini-([\d.]+)-(flash|pro)(?:-(\w+))?$/i.exec(model)
   if (gm) return `Gemini ${gm[1]} ${gm[2][0].toUpperCase()}${gm[2].slice(1)}${gm[3] ? ' ' + gm[3][0].toUpperCase() + gm[3].slice(1) : ''}`
+  const g4 = /^gemini-(\d+)-(neon|carbon|hydrogen|argon)(?:-(\w+))?$/i.exec(model) // gemini-4-neon-high
+  if (g4) return `Gemini ${g4[1]} ${g4[2][0].toUpperCase()}${g4[2].slice(1)}${g4[3] ? ' ' + (g4[3] === 'xhigh' ? 'XHigh' : g4[3][0].toUpperCase() + g4[3].slice(1)) : ''}`
   if (model === 'codex-auto-review') return 'Codex Auto Review'
   if (model === 'gpt-reserve') return 'Luna Reserve'
   const g = /^gpt-([\d.]+)(?:-(\w+))?/i.exec(model)

@@ -1,12 +1,12 @@
 #!/bin/bash
 # Orkestra Antigravity lane'i: tek bir `agy -p` çağrısını güvenli kalıpla koşar.
 # Kullanım: agy-lane.sh <model> <sandbox> <brif-dosyası> <rapor-dosyası> [çalışma-dizini] [süre-sn]
-#   model   : gemini-3.8-flash-high (varsayılan iş modeli) | gemini-3.8-flash-medium|low | ...  (`agy models`)
+#   model   : gemini-4-hydrogen-medium (okuma) | gemini-4-neon-high (inceleme) | gemini-4-hydrogen-low | ...  (`agy models`)
 #   sandbox : read-only | outbox
-#             read-only: dosya okur; yazma ve komut çalıştırma headless'ta reddedilir.
+#             read-only: dosya okur; yazma (write_file(*)) ve komut açıkça deny.
 #             outbox   : ek olarak YALNIZ ~/.orkestra-agy-cikis/ altına yazabilir. Dosyaları hedefe şef outbox-al.sh ile taşır.
-#             İzinler oturumluk `--settings` ile verilir (settings.json'a dokunulmaz): komut, MCP ve web her zaman
-#             deny; deny > allow olduğundan Antigravity uygulamasının genel izinleri (npm run vb.) lane'e geçmez.
+#             İzinler oturumluk `--settings` ile verilir (settings.json'a dokunulmaz): komut, MCP, web ve proje
+#             klasörüne yazma her zaman deny; deny > allow olduğundan Antigravity uygulamasının genel izinleri (npm run vb.) lane'e geçmez.
 #             workspace-write yok; --dangerously-skip-permissions asla verilmez.
 # Ortam değişkeni (isteğe bağlı):
 #   AGY_DEVAM=<konuşma-id>  önceki konuşmayı bağlamıyla sürdürür (agy --conversation); brif yeni mesaj olarak gider
@@ -32,12 +32,21 @@ if [ -n "$DEVAM" ]; then
 fi
 AGY=$(command -v agy || echo "$HOME/.local/bin/agy")
 OUTBOX="$HOME/.orkestra-agy-cikis"
-ALLOW=""
-if [ "$SANDBOX" = outbox ]; then
-  mkdir -p "$OUTBOX"; STAMP=$(mktemp)
-  ALLOW="\"write_file($OUTBOX/)\""
-fi
-SETTINGS="{\"permissions\":{\"allow\":[$ALLOW],\"deny\":[\"command(*)\",\"mcp(*)\",\"read_url(*)\",\"execute_url(*)\"]}}"
+[ "$SANDBOX" = outbox ] && { mkdir -p "$OUTBOX"; STAMP=$(mktemp); }
+# agy 1.5+: çalışma klasörüne yazma "otomatik izinli" (eskiden headless'ta sessizce reddediliyordu; 2026-12-07 testinde
+# read-only lane projeye yazdı). Bu yüzden yazma açıkça deny: read-only'de her yer, outbox'ta proje klasörü.
+SETTINGS=$(python3 -I -c '
+import json, sys
+kip, dizin, outbox = sys.argv[1:4]
+deny = ["command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"]
+allow = []
+if kip == "outbox":
+    allow.append("write_file(%s/)" % outbox)
+    deny += ["write_file(%s)" % dizin, "write_file(%s/)" % dizin]
+else:
+    deny.append("write_file(*)")
+print(json.dumps({"toolPermission": "request-review", "permissions": {"allow": allow, "deny": deny}}))
+' "$SANDBOX" "$DIR" "$OUTBOX")
 LOG="${OUT%.*}.log"; JSON="${OUT%.*}.json"
 mkdir -p "$(dirname "$OUT")"
 : > "$OUT"

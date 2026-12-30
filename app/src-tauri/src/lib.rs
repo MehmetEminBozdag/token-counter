@@ -3,12 +3,17 @@
 //! Same contract as CodeBurn Desktop: the window is only a view. All parsing and pricing happen in the
 //! bundled core CLI (`core/scripts/tokencounter.py`), which this process spawns with a fixed argv
 //! (no shell, no user-controlled arguments) and whose JSON it hands to the renderer over IPC.
-//! No HTTP server, no open port, no background service, no network access.
+//! No HTTP server, no open port, no background service. The only network access is a bare TCP connect to the provider
+//! (nothing sent), made while a conversation cut off by a lost connection waits to be continued (`resume.rs`).
 //!
 //! Menu bar: a tray icon whose popover lists the latest conversations with their live state (`live.rs`
 //! reads only the tail of recently changed logs). Closing the main window keeps the app in the menu bar.
 
 mod live;
+mod notices;
+mod reopen;
+#[cfg(target_os = "macos")]
+mod panel;
 mod resume;
 
 use std::io::Read;
@@ -21,6 +26,7 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(not(target_os = "macos"))]
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -252,6 +258,7 @@ fn live_sessions(state: tauri::State<LiveState>, resumer: tauri::State<ResumeSta
 fn annotate(list: &mut [live::LiveSession], targets: &[live::LimitTarget], resumer: &resume::Shared) {
     let r = resumer.lock().unwrap_or_else(|p| p.into_inner());
     for s in list.iter_mut() {
+        s.auto_resume = r.auto_resumes(s.tool, &s.id);
         s.resume = targets.iter().find(|t| t.tool == s.tool && t.id == s.id).map(|t| r.view(t));
     }
 }
@@ -264,6 +271,12 @@ fn resume_settings(resumer: tauri::State<ResumeState>) -> resume::Settings {
 #[tauri::command]
 fn set_resume_settings(resumer: tauri::State<ResumeState>, mode: String, threshold: u8) -> bool {
     resumer.0.lock().unwrap_or_else(|p| p.into_inner()).set_settings(&mode, threshold)
+}
+
+/// kind: "waiting" / "done" (notifications: a conversation asks something / its turn ended) or "reopen" (the Claude app).
+#[tauri::command]
+fn set_switch(resumer: tauri::State<ResumeState>, kind: String, on: bool) -> bool {
+    resumer.0.lock().unwrap_or_else(|p| p.into_inner()).set_switch(&kind, on)
 }
 
 /// approve: true = resume when the limit resets, false = don't, null = forget the answer.
@@ -280,6 +293,36 @@ fn resume_now(state: tauri::State<LiveState>, resumer: tauri::State<ResumeState>
         Some(t) => { resume::resume_now(&resumer.0, t); true }
         None => false,
     }
+}
+
+/// Calls off (cancel: true) or back on the planned resume of a conversation stopped on the limit; found like above.
+#[tauri::command]
+fn cancel_resume(state: tauri::State<LiveState>, resumer: tauri::State<ResumeState>, tool: String, id: String, cancel: bool) -> bool {
+    let target = state.0.lock().unwrap_or_else(|p| p.into_inner()).limited().into_iter().find(|t| t.tool == tool && t.id == id);
+    target.map_or(false, |t| resumer.0.lock().unwrap_or_else(|p| p.into_inner()).set_cancelled(&t, cancel))
+}
+
+/// When a notification was last clicked (ms).
+static NOTIFIED_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// A clicked notification: the conversation opens in its own app (Claude desktop, Codex), else in Token Counter.
+fn open_from_notification(app: &AppHandle, chat: Option<(String, String)>) {
+    NOTIFIED_MS.store(resume::now_ms(), Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let url = chat.as_ref()
+            .and_then(|(tool, id)| app.state::<LiveState>().0.lock().unwrap_or_else(|p| p.into_inner()).open_url(tool, id));
+        if url.is_some_and(|u| live::open_in_os(&u)) {
+            return;
+        }
+        let main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            show_main(&main);
+            if let Some((_, id)) = chat {
+                let _ = main.emit_to("main", "tc:focus-session", id);
+            }
+        });
+    });
 }
 
 /// Brings the main window forward; with a session id, the main view opens that conversation.
@@ -337,12 +380,27 @@ fn toggle_popover(app: &AppHandle, rect: tauri::Rect) {
         scale: m.scale_factor(),
     }).collect();
     let win = w.inner_size().map(|s| (s.width as f64 / scale, s.height as f64 / scale)).unwrap_or((380.0, 680.0));
-    let (x, y) = popover_origin((pos.x, pos.y, size.width, size.height), &monitors, win);
+    let (x, y, arrow) = popover_origin((pos.x, pos.y, size.width, size.height), &monitors, win);
+    POPOVER_OPEN.store(true, Ordering::SeqCst);
+    let _ = w.emit("tc:popover-shown", arrow);
+    #[cfg(target_os = "macos")]
+    {
+        // tray events arrive on the main thread; AppKit places the window here so that it can animate from there
+        if let Ok(ptr) = w.ns_window() {
+            // SAFETY: the pointer is this live window's NSWindow
+            let window = unsafe { &*ptr.cast::<objc2_app_kit::NSWindow>() };
+            let end = panel::prepare(window, x, y, arrow);
+            let _ = w.show();
+            let _ = w.set_focus();
+            if let Some(end) = end {
+                panel::reveal(window, end);
+            }
+            return;
+        }
+    }
     let _ = w.set_position(LogicalPosition::new(x, y));
     let _ = w.show();
     let _ = w.set_focus();
-    POPOVER_OPEN.store(true, Ordering::SeqCst);
-    let _ = w.emit("tc:popover-shown", ());
 }
 
 /// A display in physical pixels with its scale factor (macOS points × scale).
@@ -360,7 +418,7 @@ struct Screen {
 /// The display is picked here, not by `monitor_from_point`: a second display above or left of the main one has
 /// negative coordinates, the lookup missed it, and the popover was clamped to the main display's edge (it opened to the
 /// left of the icon). Each display converts with its own scale, so mixed-DPI setups line up too.
-fn popover_origin(icon: (f64, f64, f64, f64), screens: &[Screen], win: (f64, f64)) -> (f64, f64) {
+fn popover_origin(icon: (f64, f64, f64, f64), screens: &[Screen], win: (f64, f64)) -> (f64, f64, Option<f64>) {
     let pick = |s: &Screen| {
         let (cx, cy) = ((icon.0 + icon.2 / 2.0) / s.scale, (icon.1 + icon.3 / 2.0) / s.scale);
         let (sx, sy, sw, sh) = (s.x / s.scale, s.y / s.scale, s.w / s.scale, s.h / s.scale);
@@ -373,8 +431,10 @@ fn popover_origin(icon: (f64, f64, f64, f64), screens: &[Screen], win: (f64, f64
     let (ix, iy, iw, ih) = (icon.0 / s.scale, icon.1 / s.scale, icon.2 / s.scale, icon.3 / s.scale);
     let (sx, sy, sw, sh) = (s.x / s.scale, s.y / s.scale, s.w / s.scale, s.h / s.scale);
     let x = (ix + iw / 2.0 - win.0 / 2.0).min(sx + sw - win.0 - 8.0).max(sx + 8.0);
-    let y = if iy < sy + sh / 2.0 { iy + ih + 6.0 } else { iy - win.1 - 6.0 };
-    (x, y)
+    // under the menu bar the window starts at the icon: its top 8 pt hold the arrow pointing back at it
+    let top = iy < sy + sh / 2.0;
+    let y = if top { iy + ih } else { iy - win.1 - 6.0 };
+    (x, y, top.then(|| ix + iw / 2.0 - x))
 }
 
 fn tray_tooltip(running: usize, waiting: usize) -> String {
@@ -391,6 +451,8 @@ fn watch_live(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last: Option<(usize, usize)> = None;
         let mut last_list = String::new();
+        let mut notices = notices::Notices::default();
+        let mut claude = reopen::Watch::default();
         loop {
             let live_state = app.state::<LiveState>();
             let (mut list, targets) = {
@@ -402,6 +464,9 @@ fn watch_live(app: AppHandle) {
             let resumer = app.state::<ResumeState>().0.clone();
             resume::tick(&resumer, targets.clone());
             annotate(&mut list, &targets, &resumer);
+            tell(&notices.step(&list, resume::now_ms()), &resumer);
+            let reopen_claude = resumer.lock().unwrap_or_else(|p| p.into_inner()).settings().reopen_claude;
+            reopen::tick(&mut claude, reopen_claude);
             let waiting = list.iter().filter(|s| s.state == live::State::Waiting).count();
             let running = list.iter().filter(|s| s.state == live::State::Running).count();
             TRAY_MODE.store(tray_mode(running, waiting), Ordering::Relaxed);
@@ -421,6 +486,23 @@ fn watch_live(app: AppHandle) {
             std::thread::sleep(Duration::from_secs(3));
         }
     });
+}
+
+/// "Waiting for your answer" / "finished" notifications, as far as they are switched on.
+fn tell(news: &[notices::News], resumer: &resume::Shared) {
+    if news.is_empty() {
+        return;
+    }
+    let st = resumer.lock().unwrap_or_else(|p| p.into_inner()).settings();
+    for (kind, tool, id, title) in news {
+        let chat = Some((*tool, id.as_str()));
+        let tool = match *tool { "claude" => "Claude", "codex" => "Codex", _ => "Antigravity" };
+        match kind {
+            notices::Kind::Waiting if st.notify_waiting => resume::notify(&format!("{tool} cevabını bekliyor"), title, chat),
+            notices::Kind::Done if st.notify_done => resume::notify(&format!("{tool} bitirdi"), title, chat),
+            _ => {}
+        }
+    }
 }
 
 fn tray_mode(running: usize, waiting: usize) -> u8 {
@@ -478,9 +560,9 @@ pub fn run() {
         .manage(LiveState(Mutex::new(live::Live::default())))
         .manage(PopoverHidden(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![snapshot, live_sessions, open_main, open_session, quit, resume_settings,
-            set_resume_settings, set_resume_approval, resume_now])
+            set_resume_settings, set_resume_approval, set_switch, resume_now, cancel_resume])
         .setup(|app| {
-            WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html".into()))
+            let tray = WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html".into()))
                 .title("Token Counter")
                 .inner_size(380.0, 680.0)
                 .resizable(false)
@@ -488,18 +570,13 @@ pub fn run() {
                 .always_on_top(true)
                 .skip_taskbar(true)
                 .transparent(true)
-                // Translucent grey: the system's popover material (vibrancy) on macOS, acrylic on Windows.
-                .effects(
-                    EffectsBuilder::new()
-                        .effects(vec![Effect::Popover, Effect::Acrylic])
-                        .state(EffectState::Active)
-                        .radius(16.0)
-                        .build(),
-                )
                 .shadow(true)
                 .visible(false)
-                .focused(false)
-                .build()?;
+                .focused(false);
+            // macOS has its own material, cut to the panel and arrow (`panel.rs`).
+            #[cfg(not(target_os = "macos"))]
+            let tray = tray.effects(EffectsBuilder::new().effects(vec![Effect::Acrylic]).state(EffectState::Active).radius(16.0).build());
+            tray.build()?;
             let open = MenuItem::with_id(app, "open", "Token Counter", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit / Çık", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit_item])?;
@@ -525,7 +602,8 @@ pub fn run() {
             let file = app.path().app_data_dir().map(|d| d.join("auto-resume.json"))
                 .unwrap_or_else(|_| std::env::temp_dir().join("token-counter-auto-resume.json"));
             app.manage(ResumeState(std::sync::Arc::new(Mutex::new(resume::Resumer::load(file)))));
-            resume::init_notifications();
+            let handle = app.handle().clone();
+            resume::init_notifications(move |chat| open_from_notification(&handle, chat));
             watch_live(app.handle().clone());
             animate_tray(app.handle().clone());
             Ok(())
@@ -544,7 +622,15 @@ pub fn run() {
     app.run(|app, event| {
         #[cfg(target_os = "macos")]
         if let RunEvent::Reopen { .. } = event {
-            show_main(app);
+            // a click on a notification also "reopens" the app: give it a moment to say it was that
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(600));
+                if resume::now_ms() - NOTIFIED_MS.load(Ordering::SeqCst) > 3000 {
+                    let main = app.clone();
+                    let _ = app.run_on_main_thread(move || show_main(&main));
+                }
+            });
         }
         let _ = (app, &event);
     });
@@ -570,22 +656,24 @@ mod tests {
         let screens = [main, ext];
         let win = (380.0, 680.0);
         // icon near the right of the external menu bar (x 2400 pt, y -1800 pt, 20×24 pt)
-        let (x, y) = popover_origin((4800.0, -3600.0, 40.0, 48.0), &screens, win);
-        assert_eq!((x, y), (2410.0 - 190.0, -1800.0 + 24.0 + 6.0));
+        let (x, y, _) = popover_origin((4800.0, -3600.0, 40.0, 48.0), &screens, win);
+        assert_eq!((x, y), (2410.0 - 190.0, -1800.0 + 24.0));
         // the same icon on the built-in display
-        let (x, y) = popover_origin((3000.0, 0.0, 40.0, 48.0), &screens, win);
-        assert_eq!((x, y), (1510.0 - 190.0, 30.0));
+        let (x, y, _) = popover_origin((3000.0, 0.0, 40.0, 48.0), &screens, win);
+        assert_eq!((x, y), (1510.0 - 190.0, 24.0));
         // icon at the far right edge: kept 8 pt inside the display it is on
-        let (x, _) = popover_origin((5280.0, -3600.0, 40.0, 48.0), &screens, win);
+        let (x, _, arrow) = popover_origin((5280.0, -3600.0, 40.0, 48.0), &screens, win);
         assert_eq!(x, -553.0 + 3200.0 - 380.0 - 8.0);
+        assert_eq!(arrow, Some(2650.0 - x)); // the arrow still points at the icon when the window is pushed in
         // mixed DPI: a 1× display to the right of the 2× one
         let one = Screen { x: 3600.0, y: 0.0, w: 2560.0, h: 1440.0, scale: 1.0 };
-        let (x, y) = popover_origin((4600.0, 0.0, 20.0, 24.0), &[main, one], win);
-        assert_eq!((x, y), (4610.0 - 190.0, 30.0));
+        let (x, y, _) = popover_origin((4600.0, 0.0, 20.0, 24.0), &[main, one], win);
+        assert_eq!((x, y), (4610.0 - 190.0, 24.0));
         // Windows taskbar at the bottom: above the icon
         let win1 = Screen { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0, scale: 1.0 };
-        let (_, y) = popover_origin((1700.0, 1040.0, 24.0, 40.0), &[win1], win);
+        let (_, y, arrow) = popover_origin((1700.0, 1040.0, 24.0, 40.0), &[win1], win);
         assert_eq!(y, 1040.0 - 680.0 - 6.0);
+        assert_eq!(arrow, None);
     }
 
     #[test]
