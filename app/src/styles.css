@@ -480,7 +480,7 @@ td .cell > span { overflow: hidden; text-overflow: ellipsis; }
 :root[data-window='tray'][data-theme='dark'] { --cb-bg: rgba(40,42,47,.28); --cb-card: rgba(255,255,255,.06);
   --cb-card2: rgba(255,255,255,.07); --cb-line: rgba(255,255,255,.09); --cb-ink: #eceef2; --cb-mut: #a0a6b1; }
 .tray.cb { margin: 0; height: 100vh; border-radius: 16px; background: var(--cb-bg); color: var(--cb-ink);
-  border: 1px solid var(--cb-line); box-shadow: none; -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
+  border: 1px solid var(--cb-line); box-shadow: none; } /* no backdrop-filter: it wipes out what is behind the window */
 .tray.cb.pointed { margin-top: 8px; height: calc(100vh - 8px); }
 /* a square turned 45° and cut to its upper half, centred on the panel's top edge */
 .tray-arrow { position: fixed; top: 2px; z-index: 5; width: 12px; height: 12px; margin-left: -6px; transform: rotate(45deg);
