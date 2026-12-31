@@ -29,8 +29,6 @@ fn material(window: &NSWindow, mtm: MainThreadMarker) -> Option<Retained<NSVisua
             view.setMaterial(NSVisualEffectMaterial::HUDWindow);
             view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
             view.setState(NSVisualEffectState::Active);
-            // at full strength the material hides whatever is behind it (measured: nothing shows through)
-            view.setAlphaValue(0.9);
             view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
             content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
             *m.borrow_mut() = Some(view);
