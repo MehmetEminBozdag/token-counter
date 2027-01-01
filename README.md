@@ -88,8 +88,10 @@ started at night does not wait for you until morning.
 - Three modes: **ask** (notification, approve in the menu), **ask when low** (asks ahead for running tasks once the
   5-hour window passes 70/80/90 %), **always**.
 - A turn cut off by a **lost connection** continues once you are back online. While such a conversation waits, Token
-  Counter checks at most every 15–60 seconds whether the provider's address can be reached (a bare TCP connect, nothing
-  sent). This is its only network access.
+  Counter checks at most every 15–60 seconds whether the provider's address can be reached (an HTTPS HEAD request
+  without any of your data). This is its only network access of its own. Two things go through your own `claude` CLI:
+  reading your real limits (`/usage`, no model call), and handing the "continue" message to a conversation open in the
+  Claude app (one small Haiku call; the conversation's text is not part of it).
 - An approval covers later stops of the same conversation; it shows as *auto-continue* next to the name.
 - Safe by default: nothing is sent if you continued the conversation yourself in the meantime, one message per stop,
   the permission mode is taken from the conversation and never raised. Commands run with a fixed argument list, no shell.

@@ -1,4 +1,4 @@
-import datetime, importlib.util, json, os, pathlib, subprocess, sys, tempfile, unittest
+import datetime, importlib.util, json, os, pathlib, subprocess, sys, tempfile, time, unittest
 
 KOK = pathlib.Path(__file__).resolve().parents[1]
 CLI = KOK / 'scripts' / 'tokencounter.py'
@@ -111,6 +111,22 @@ class ClaudeLimitTests(unittest.TestCase):
         a, b = tc.kullanim_metni(self.METIN)
         self.assertEqual((a['id'], a['usedPercent'], b['id'], b['usedPercent']), ('5h', 34.0, 'weekly', 90.0))
         self.assertEqual(b['resetsAt'] - a['resetsAt'], 3 * 86400 + 20 * 3600)
+
+    def test_lost_connection_keeps_the_last_reading_and_retries_soon(self):
+        tc = yukle({})
+        with tempfile.TemporaryDirectory() as d:
+            cli, yol, now = pathlib.Path(d, 'claude'), os.path.join(d, 'l.json'), time.time()
+            cli.write_text('#!/bin/sh\nexit 1\n'); cli.chmod(0o755)
+            son = {'denendi': now - 500, 'olculdu': now - 500, 'pencereler': [
+                {'id': '5h', 'usedPercent': 40.0, 'windowMinutes': 300, 'resetsAt': int(now) - 60}]}
+            pathlib.Path(yol).write_text(json.dumps(son))
+            os.environ['TOKEN_COUNTER_CLAUDE_CLI'] = str(cli)
+            try:
+                limit, _ = tc.claude_gercek_limit(yol)
+            finally:
+                os.environ['TOKEN_COUNTER_CLAUDE_CLI'] = ''
+            self.assertEqual(limit['windows'][0]['usedPercent'], 40.0)
+            self.assertEqual(json.loads(pathlib.Path(yol).read_text())['bekle'], 120)
 
     def test_new_year_and_time_only_resets(self):
         tc = yukle({})

@@ -1440,8 +1440,14 @@ def build(cache, project_of, hourly=None, limit_est=None, signals=None):
                 kept_stops.append(s)
         signals['stops'] = kept_stops
         signals['long'] = [[k[0], k[1], k[2], v[0], round(v[1], 4)] for k, v in sorted(long_calls.items())]
-        signals['windows'] = [{'tool': 'codex', 'minutes': int(k.split(':')[0]), 'resetsAt': w[0], 'usedPercent': w[1]}
-                              for k, w in sorted(windows.items()) if w[0] <= time.time()]
+        # the reset time of one window drifts by seconds between readings: closer than a quarter hour is the same one
+        ended = []
+        for minutes, (reset, used) in sorted((int(k.split(':')[0]), w) for k, w in windows.items()):
+            if ended and ended[-1]['minutes'] == minutes and reset - ended[-1]['resetsAt'] < 900:
+                ended[-1]['usedPercent'] = max(ended[-1]['usedPercent'], used)
+            else:
+                ended.append({'tool': 'codex', 'minutes': minutes, 'resetsAt': reset, 'usedPercent': used})
+        signals['windows'] = [w for w in ended if w['resetsAt'] <= time.time()]
     for p in [p for p in files if p not in alive]:   # e.g. renamed to .zst: the new file carries the same keys
         del files[p]
     rows = [[k[0], k[1], k[2], k[3], k[4], b[0], b[1], b[2], b[3], b[4], round(b[5], 6), b[6], k[5], k[6]]

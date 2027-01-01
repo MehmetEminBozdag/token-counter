@@ -1,6 +1,6 @@
 //! Auto-resume: a Claude / Codex conversation that stopped on the usage limit is continued once the limit resets, and
-//! one cut off by a lost connection once the provider can be reached again (one TCP connect, no data sent, at most every
-//! 15–60 s and only while such a conversation waits).
+//! one cut off by a lost connection once the provider can be reached again (one HTTPS HEAD without any data of ours, at
+//! most every 15–60 s and only while such a conversation waits).
 //!
 //! Modes (Settings): "ask" = asked per conversation when it stops (only approved ones resume), "low" = asked ahead
 //! while the 5-hour limit runs low (the renderer asks; approvals land here), "always" = every stopped conversation
@@ -29,7 +29,6 @@ const MAX_TRIES: u32 = 6;
 /// Lost connection: the tool (or its app, or the user) gets this long to go on by itself; then each failed try doubles
 /// the wait up to NET_RETRY_MAX_MS, counting the tries of the last NET_RECENT_MS.
 const NET_GRACE_MS: i64 = 60_000;
-const NET_DESKTOP_GRACE_MS: i64 = 2 * 60_000;
 const NET_RETRY_MAX_MS: i64 = 30 * 60_000;
 const NET_RECENT_MS: i64 = 2 * 3600_000;
 const NET_MAX_TRIES: u32 = 48;
@@ -39,6 +38,10 @@ const ONLINE_MS: i64 = 30_000;
 const RESTART_MS: i64 = 3 * 60_000;
 /// How long a conversation opened in the Claude app has to get the app's own follow-up.
 const APP_WAIT_SECS: u64 = 120;
+/// How long the Claude app gets to start a conversation's process after it was opened there.
+const SOCKET_WAIT_SECS: u64 = 45;
+/// The call that hands over our message is stopped after this long.
+const SEND_SECS: u64 = 90;
 /// Reset time unknown: try this long after the hit (5-hour window), then retry.
 const UNKNOWN_RESET_MS: i64 = 5 * 3600_000;
 const MODES: [&str; 3] = ["ask", "low", "always"];
@@ -259,8 +262,7 @@ impl Resumer {
             let (conv, own) = (conv_key(t.tool, &t.id) + ":", hit_key(t));
             let before = self.stored.jobs.iter().filter(|(k, j)| j.net && k.starts_with(&conv) && **k != own
                 && j.updated_ms > t.limit.at_ms - NET_RECENT_MS).count() as u32;
-            let grace = if t.desktop { NET_DESKTOP_GRACE_MS } else { NET_GRACE_MS };
-            return t.limit.at_ms + if before == 0 { grace } else { net_wait(before) };
+            return t.limit.at_ms + if before == 0 { NET_GRACE_MS } else { net_wait(before) };
         }
         let reset = t.limit.resets_ms.unwrap_or(t.limit.at_ms + UNKNOWN_RESET_MS);
         reset + if t.desktop { DESKTOP_GRACE_MS } else { GRACE_MS }
@@ -360,10 +362,21 @@ fn message(t: &LimitTarget) -> &'static str {
     if t.limit.kind == "net" { NET_MESSAGE } else { MESSAGE }
 }
 
-/// One TCP connect to the host the tool itself talks to; nothing is sent.
+/// One HTTPS HEAD to the host the tool itself talks to, any answer counts. A bare TCP connect is not enough: behind a
+/// sign-in page or a filter it succeeds while the certificate is still wrong (2027-01-01).
 fn reachable(tool: &str) -> bool {
-    use std::net::{TcpStream, ToSocketAddrs};
     let host = if tool == "claude" { "api.anthropic.com" } else { "chatgpt.com" };
+    let curl = if cfg!(windows) { "curl.exe" } else { "/usr/bin/curl" };
+    let mut c = Command::new(curl);
+    c.args(["-sI", "--max-time", "8", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, &format!("https://{host}/")]);
+    match c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+        Ok(s) => s.success(),
+        Err(_) => tcp_reachable(host), // no curl on this system
+    }
+}
+
+fn tcp_reachable(host: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
     (host, 443).to_socket_addrs().map_or(false, |a| a.take(3)
         .any(|a| TcpStream::connect_timeout(&a, std::time::Duration::from_secs(4)).is_ok()))
 }
@@ -486,19 +499,25 @@ fn run(shared: Shared, t: LimitTarget, key: String) {
         return;
     }
     if app_only(&t) {
-        // A Claude app conversation continues only in the app: the app sends its own "it has reset" follow-up when
-        // it is watching the conversation, and opening it can show it. `claude --resume -p` is never used here: the
-        // app keeps its own place in the conversation, so the CLI's turn becomes a branch the app never shows and it
-        // later goes on from before it, doing the work again (seen 2026-12-18).
-        if t.app_url.as_deref().map_or(false, open_in_claude_app) && continued_within(&t, APP_WAIT_SECS) {
-            set("done", Some("Claude uygulamasında devam ediyor".into()), None);
-            notify("Claude devam ettirildi", &format!("{} · Claude uygulamasında", t.title), Some((t.tool, &t.id)));
-            return;
+        // A Claude app conversation continues only in the app. `claude --resume -p` is never used here: the app keeps
+        // its own place in the conversation, so the CLI's turn becomes a branch the app never shows and it later goes
+        // on from before it, doing the work again (seen 2026-12-18).
+        // After a reset the app sends its own follow-up when it is watching the conversation, and opening it can show
+        // it. After a lost connection it only offers "Try again", so there is nothing to wait for.
+        let opened = t.limit.kind != "net" && t.app_url.as_deref().map_or(false, open_in_claude_app);
+        let mut going = opened && continued_within(&t, APP_WAIT_SECS);
+        if !going {
+            match send_to_open_session(&t) {
+                Sent::Yes => going = continued_within(&t, APP_WAIT_SECS),
+                Sent::Offline => {
+                    shared.lock().unwrap_or_else(|p| p.into_inner()).net_failed(&key);
+                    return;
+                }
+                Sent::No => {}
+            }
         }
-        // The app did not: hand our message to the conversation's own running process (Claude Code's local session
-        // messaging). It arrives inside the app's conversation, so no branch, and needs no macOS permission.
-        if live::still_limited(&t) && send_to_open_session(&t) && continued_within(&t, APP_WAIT_SECS) {
-            set("done", Some("Claude uygulamasındaki sohbete mesaj gönderildi".into()), None);
+        if going {
+            set("done", Some("Claude uygulamasında devam ediyor".into()), None);
             notify("Claude devam ettirildi", &format!("{} · Claude uygulamasında", t.title), Some((t.tool, &t.id)));
             return;
         }
@@ -765,23 +784,62 @@ fn app_socket(sessions: &Path, id: &str) -> Option<String> {
     found.pop().map(|(_, s)| s)
 }
 
-/// Sends our fixed message to the open conversation with one small `claude -p` call that may only use SendMessage.
-/// Nothing of the conversation (title, text) goes into that call. The receiver keeps its own permission mode.
-fn send_to_open_session(t: &LimitTarget) -> bool {
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude"));
-    let Some(sock) = app_socket(&dir.join("sessions"), &t.id) else { return false };
-    if !claude_cli_signed_in() {
-        return false;
+enum Sent {
+    Yes,
+    /// the connection is still down: try again later
+    Offline,
+    No,
+}
+
+/// Hands our fixed message to the conversation's own running process (Claude Code's local session messaging), so it
+/// arrives inside the app: no branch, no macOS permission. One small `claude -p` call does it; `--tools` leaves it
+/// nothing but SendMessage whatever the user's permission mode is, and nothing of the conversation (title, text) goes
+/// into it. The receiver keeps its own permission mode.
+fn send_to_open_session(t: &LimitTarget) -> Sent {
+    let sessions = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude")).join("sessions");
+    let mut sock = app_socket(&sessions, &t.id);
+    if sock.is_none() && t.app_url.as_deref().map_or(false, open_in_claude_app) {
+        for _ in 0..SOCKET_WAIT_SECS / 3 {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            sock = app_socket(&sessions, &t.id);
+            if sock.is_some() { break; }
+        }
     }
-    let prompt = format!("Call SendMessage exactly once with to=\"uds:{sock}\" and message=\"{}\". Load the tool with ToolSearch first if needed. Do nothing else.", message(t));
+    let Some(sock) = sock else { return Sent::No };
+    if !claude_cli_signed_in() || !live::still_limited(t) {
+        return Sent::No;
+    }
+    deliver(&sock, message(t))
+}
+
+/// The `claude -p` call itself; `sock` is checked by `app_socket`, `text` is one of our own constants.
+fn deliver(sock: &str, text: &str) -> Sent {
+    let prompt = format!("Call SendMessage exactly once with to=\"uds:{sock}\" and message=\"{}\". Load the tool with ToolSearch first if needed. Do nothing else.", text);
     let Some(mut c) = find_cli("claude").map(Command::new).and_then(|mut c| {
         c.args(["-p", &prompt, "--model", "haiku", "--safe-mode", "--no-session-persistence",
-                "--allowedTools", "SendMessage,ToolSearch", "--output-format", "json"]);
+                "--tools", "SendMessage,ToolSearch", "--allowedTools", "SendMessage,ToolSearch", "--output-format", "json"]);
         prepare(c, None)
-    }) else { return false };
-    let Ok(child) = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return false };
-    let (code, out, _) = collect(child);
-    code == Some(0) && tool_errors("claude", &out).is_none()
+    }) else { return Sent::No };
+    let Ok(child) = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return Sent::No };
+    let (code, out, err) = collect(stop_after(child, SEND_SECS));
+    match (code, tool_errors("claude", &out)) {
+        (Some(0), None) => Sent::Yes,
+        (None, _) => Sent::Offline, // stopped: the call hung on the connection
+        (_, e) if live::net_error(&format!("{} {err}", e.as_deref().unwrap_or_default())) => Sent::Offline,
+        _ => Sent::No,
+    }
+}
+
+/// Lets a short call run at most `secs` (its output is small enough for the pipe).
+fn stop_after(mut child: std::process::Child, secs: u64) -> std::process::Child {
+    for _ in 0..secs * 2 {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return child;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let _ = child.kill();
+    child
 }
 
 /// `claude auth status` (no model call): the CLI's own sign-in, which the desktop app does not share.
@@ -918,6 +976,28 @@ mod native {
 
 #[cfg(test)]
 mod tests {
+    /// Real send into an open Claude app conversation (small model call):
+    /// TC_SEND_ID=<session id> cargo test real_send -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_send() {
+        let sock = app_socket(&home().join(".claude/sessions"), &std::env::var("TC_SEND_ID").unwrap()).expect("not open");
+        assert!(matches!(deliver(&sock, "TEST (Token Counter): yerel oturum mesajı deneniyor, bir şey yapman gerekmiyor."), Sent::Yes));
+    }
+
+    #[test]
+    #[ignore]
+    fn real_reach() {
+        assert!(reachable("claude") && reachable("codex"));
+    }
+
+    #[test]
+    fn a_hanging_call_is_stopped() {
+        let c = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let at = std::time::Instant::now();
+        assert_eq!((collect(stop_after(c, 1)).0, at.elapsed().as_secs() < 10), (None, true));
+    }
+
     #[test]
     fn only_the_apps_own_live_session_gets_a_message() {
         let d = std::env::temp_dir().join(format!("tc-sock-{}", std::process::id()));

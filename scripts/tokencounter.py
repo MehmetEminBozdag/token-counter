@@ -10,7 +10,7 @@ Kullanım:
   tokencounter.py version
 Çıkış kodları: 0 başarı, 2 kullanım hatası, 1 beklenmeyen hata (stderr'de tek satır JSON).
 """
-import argparse, datetime, glob, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, concurrent.futures, datetime, glob, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True   # kurulu skill klasörüne incelenemeyen .pyc bırakma
 
 SURUM = '0.3.0'   # = app/package.json version (the menu shows this one)
@@ -267,16 +267,19 @@ def claude_gercek_limit(yol, tazelik=120):
     simdi = time.time()
     cli = _claude_cli()
     if cli and simdi - d.get('denendi', 0) >= d.get('bekle', tazelik):
-        pencereler = []
+        pencereler, model = [], False
         try:
             r = subprocess.run([cli, '-p', '/usage', '--safe-mode', '--no-session-persistence', '--output-format', 'json'],
-                               capture_output=True, text=True, timeout=25, stdin=subprocess.DEVNULL,
-                               cwd=tempfile.gettempdir())
-            pencereler = kullanim_metni(json.loads(r.stdout).get('result'))
+                               capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL,
+                               cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            c = json.loads(r.stdout)
+            pencereler, model = kullanim_metni(c.get('result')), bool(c.get('num_turns'))
         except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
             pass
         d['denendi'] = simdi
-        d['bekle'] = tazelik if pencereler else 1800   # okuyamayan CLI sürekli denenmez
+        # daha önce okunduysa kesinti geçicidir (bağlantı); hiç okuyamayan CLI sık denenmez, `/usage`ı modele soran
+        # eski CLI ise kota harcamasın diye günde bir kez
+        d['bekle'] = 86400 if model else tazelik if pencereler or d.get('pencereler') else 1800
         if pencereler:
             d['olculdu'], d['pencereler'] = simdi, pencereler
             gecmis = d.setdefault('gecmis', {})
@@ -293,8 +296,9 @@ def claude_gercek_limit(yol, tazelik=120):
             pass
     biten = [{'tool': 'claude', 'minutes': int(k.split(':')[0]), 'resetsAt': int(k.split(':')[1]), 'usedPercent': v}
              for k, v in sorted((d.get('gecmis') or {}).items()) if int(k.split(':')[1]) <= simdi]
-    canli = [p for p in d.get('pencereler') or [] if (p.get('resetsAt') or 0) > simdi]
-    if not canli:
+    # süresi geçen pencere listede kalır: arayüz "yenilendi" gösterir. Uzun süre okunamadıysa tahmine dönülür.
+    canli = d.get('pencereler')
+    if not canli or simdi - d['olculdu'] > 86400:
         return None, biten
     kayit = datetime.datetime.fromtimestamp(d['olculdu'], datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     return {'tool': 'claude', 'recordedAt': kayit, 'plan': None, 'windows': canli}, biten
@@ -526,6 +530,9 @@ def yedekten_ekle(ad, yedek_adi):
 
 def snapshot(onbellekli=True):
     yol = onbellek_yolu()
+    havuz = concurrent.futures.ThreadPoolExecutor(1)   # CLI yanıtı (~2,5 sn) taramayla aynı anda beklenir
+    limit = havuz.submit(claude_gercek_limit, os.path.join(os.path.dirname(yol), 'claude-limit.json'))
+    havuz.shutdown(wait=False)
     sicak = onbellekli and onbellek_yukle(yol)
     oturumlar = [oturum(s) for s in ozet.hepsi()]
     if onbellekli:
@@ -534,7 +541,7 @@ def snapshot(onbellekli=True):
         except OSError:
             pass
     kul = kullanim(onbellekli)
-    gercek, biten = claude_gercek_limit(os.path.join(os.path.dirname(yol), 'claude-limit.json'))
+    gercek, biten = limit.result()
     if kul.get('signals') is not None:
         kul['signals']['windows'] = kul['signals'].get('windows', []) + biten
     return {

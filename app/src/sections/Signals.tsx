@@ -26,11 +26,11 @@ function SessionRow({ s, right, sub }: { s: Session; right: string; sub: string 
 }
 
 export function SignalPanels() {
-  const { rows, sessions, range, tool, snap } = useApp()
+  const { rows, sessions, alias, range, tool, snap } = useApp()
   const data = snap.usage?.signals
   const bySession = useMemo(() => sessionsIn(rows), [rows])
   const total = useMemo(() => totals(rows).usd, [rows])
-  const long = useMemo(() => longChats(data?.long ?? [], range, tool, dayMs, id => sessions.get(id)?.id ?? id), [data, range, tool, sessions])
+  const long = useMemo(() => longChats(data?.long ?? [], range, tool, dayMs, id => alias.get(id) ?? id), [data, range, tool, alias])
   const small = useMemo(() => smallOnExpensive(bySession), [bySession])
   const stops = useMemo(() => limitStops(data?.stops ?? [], range, tool), [data, range, tool])
   const unused = WINDOWS.filter(w => tool === 'all' || w.tool === tool)
@@ -55,7 +55,7 @@ export function SignalPanels() {
             <Meter key={p} label={p} value={t('sg.times', { n })} ratio={n / stops.projects[0][1]} />
           ))}
           {stops.list.slice(0, 4).map(([ms, tl, sid, project]) => {
-            const s = sessions.get(sid)
+            const s = sessions.get(alias.get(sid) ?? sid)
             return s ? <SessionRow key={ms + sid} s={s} right={dateTime(ms)} sub={t('tool.' + tl)} />
               : <div className="li" key={ms + sid}><i className={'mdot t-' + tl} /><div className="lx"><b>{project}</b></div><span className="val">{dateTime(ms)}</span></div>
           })}

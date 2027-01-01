@@ -27,6 +27,8 @@ const NAV: { id: Section; key?: string; addon?: boolean }[] = [
 export interface Ctx {
   snap: Snapshot
   sessions: Map<string, Session>
+  /** earlier id of a continued conversation → the id it is listed under */
+  alias: Map<string, string>
   all: Row[]
   rows: Row[]
   range: Range
@@ -105,7 +107,7 @@ export function App() {
 
   const ctx: Ctx | null = snap && built ? {
     // a session folded into the conversation that continues it opens that conversation
-    snap, sessions: built.sessions, all, rows, range, period, tool, focus: focus && (built.alias.get(focus) ?? focus), focusProject, busy, refresh,
+    snap, sessions: built.sessions, alias: built.alias, all, rows, range, period, tool, focus: focus && (built.alias.get(focus) ?? focus), focusProject, busy, refresh,
     includeCompressed, setIncludeCompressed: setIncl,
     go: (s, f, p) => { setSection(s); setFocus(f ?? null); setFocusProject(p ?? null) },
     setLangAndRender: l => { setLang(l); setLangState(l) },
