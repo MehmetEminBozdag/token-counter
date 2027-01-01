@@ -2,9 +2,9 @@ import { useMemo } from 'react'
 import { useApp } from '../App'
 import { Heatmap, RankList, StackedBars } from '../components/charts'
 import { Meter, Panel, Stat } from '../components/ui'
-import { cacheHitRate, daily, hourly, groupBy, heatmap, modelEfficiency, monthPace, sessionsIn, streak, totals, wasteGroups } from '../lib/aggregate'
+import { MAX_DAILY, cacheHitRate, daily, hourly, groupBy, heatmap, modelEfficiency, monthPace, sessionsIn, streak, totals, wasteGroups } from '../lib/aggregate'
 import { compact, int, pct, usageCost, usd } from '../lib/format'
-import { t } from '../lib/i18n'
+import { t, tl } from '../lib/i18n'
 import { familyOf, modelLabel, projectColor } from '../lib/models'
 import { wasteTitle } from './Optimize'
 
@@ -32,7 +32,10 @@ export function Overview() {
   const nonEmpty = days.filter(d => d.usd > 0)
   const peak = days.reduce((m, d) => (d.usd > m.usd ? d : m), days[0] ?? { usd: 0, ms: 0, day: '', byFamily: {}, tokens: 0 })
   const yesterday = days.length > 1 ? days[days.length - 2] : null
-  const driver = tot.unpriced ? undefined : byModel[0]
+  const driver = byModel[0]?.usd ? byModel[0] : undefined
+  const atLeast = (unpriced: number) => (unpriced ? '≥' : '') // some calls have no price: a lower bound, not a blank
+  const byMonth = !hours && days.length > MAX_DAILY
+  const daysIn = new Date().getDate()
   const vsPrev = !pace.current.unpriced && !pace.prevUnpriced && pace.prevMonth > 0 ? pace.mtd / pace.prevMonth - 1 : null
 
   return (
@@ -43,7 +46,7 @@ export function Overview() {
             <div className="row"><span className="lbl">{t(`p.${period}.long`)}</span>
               {st.current > 1 && <span className="pill accent" style={{ marginLeft: 'auto' }}>{st.current} {t('ov.streak')}</span>}</div>
             <div className="v" title={t('apiEq.note')}>{usageCost(tot)}</div>
-            <div className="d">{int(tot.requests)} {t('calls').toLowerCase()} · {int(tot.sessions)} {t('sessions').toLowerCase()} · {compact(tot.tokens)} {t('tokens').toLowerCase()}</div>
+            <div className="d">{int(tot.requests)} {tl('calls')} · {int(tot.sessions)} {tl('sessions')} · {compact(tot.tokens)} {tl('tokens')}</div>
             <div className="d">{t('apiEq')}{tot.estimatedShare > 0.01 && <> · {pct(tot.estimatedShare)} {t('estimated')}</>}{tot.unpriced > 0 && <> · {int(tot.unpriced)} {t('unpriced')}</>}</div>
           </div>
           {byTool.length > 0 && (
@@ -77,14 +80,14 @@ export function Overview() {
       <div className="stats">
         <Stat label={t('ov.mtd')} value={usageCost(pace.current)}
           sub={vsPrev == null ? '—' : `${vsPrev >= 0 ? '+' : ''}${pct(vsPrev)} · ${t('ov.vsPrev')} ${usd(pace.prevMonth)}`} />
-        <Stat label={t('ov.projected')} value={pace.current.unpriced ? '—' : <>{usd(pace.projected)} <small>{t('estimated')}</small></>}
-          sub={pace.current.unpriced ? t('cb.missingPrice', { n: int(pace.current.unpriced) }) : `${usd(Math.max(0, pace.projected - pace.mtd))} ${t('perDay') === 'gün' ? 'kaldı' : 'to go'}`} />
-        <Stat label={t('avgDay')} value={tot.unpriced ? '—' : usd(nonEmpty.length ? tot.usd / nonEmpty.length : 0)} sub={`${nonEmpty.length} ${t('ov.activeDays')}`} />
+        <Stat label={t('ov.projected')} value={<>{atLeast(pace.current.unpriced)}{usd(pace.projected)} <small>{t('estimated')}</small></>}
+          sub={daysIn < 4 ? t('ov.fewDays', { n: daysIn }) : `${usd(Math.max(0, pace.projected - pace.mtd))} ${t('perDay') === 'gün' ? 'kaldı' : 'to go'}`} />
+        <Stat label={t('avgDay')} value={atLeast(tot.unpriced) + usd(nonEmpty.length ? tot.usd / nonEmpty.length : 0)} sub={`${nonEmpty.length} ${t('ov.activeDays')}`} />
         <Stat label={t('ov.driver')} value={driver ? modelLabel(driver.key) : '—'}
           sub={driver ? `${usd(driver.usd)} · ${pct(tot.usd ? driver.usd / tot.usd : 0)}` : ''} />
       </div>
 
-      <Panel title={t(hours ? 'ov.hourly' : 'ov.daily')} right={<span>{t('peak')} {usd(peak?.usd ?? 0)}{yesterday && <> · {t('yesterday')} {usd(yesterday.usd)}</>}</span>}>
+      <Panel title={t(hours ? 'ov.hourly' : byMonth ? 'ov.monthly' : 'ov.daily')} right={<span>{byMonth && <>{t('total')} {usageCost(tot)} · </>}{t('peak')}{byMonth && ` (${t('ov.day')})`} {usd(peak?.usd ?? 0)}{yesterday && <> · {t('yesterday')} {usd(yesterday.usd)}</>}</span>}>
         {rows.length ? <StackedBars days={hours ?? days} hours={!!hours} /> : <div className="empty">{t('none.period')}</div>}
       </Panel>
 
@@ -97,7 +100,7 @@ export function Overview() {
         </Panel>
         <Panel title={t('ov.topProjects')} right={<button className="link" onClick={() => go('spend')}>{t('nav.spend')} →</button>}>
           <RankList max={6} onClick={k => go('sessions', undefined, k)}
-            items={projects.map(g => ({ key: g.key, label: g.key, color: projectColor(g.key), sub: `${g.sessions} ${t('sessions').toLowerCase()} · ${compact(g.tokens)} tok`, value: g }))} />
+            items={projects.map(g => ({ key: g.key, label: g.key, color: projectColor(g.key), sub: `${g.sessions} ${tl('sessions')} · ${compact(g.tokens)} tok`, value: g }))} />
         </Panel>
       </div>
 

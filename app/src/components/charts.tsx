@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { dayKey, type DayBucket, type Flow, type Totals } from '../lib/aggregate'
-import { dateShort, hourLabel, usageCost, usd } from '../lib/format'
+import { MAX_DAILY, dayKey, monthly, type DayBucket, type Flow, type Totals } from '../lib/aggregate'
+import { compact, dateShort, hourLabel, monthShort, usageCost, usd } from '../lib/format'
 import { t } from '../lib/i18n'
 import { FAMILY_ORDER, familyById } from '../lib/models'
 import { useTip } from './ui'
@@ -8,37 +8,41 @@ import { useTip } from './ui'
 /** Daily stacked bars by model family (CodeBurn "Daily spend by model"). `mono` draws single-series bars. */
 export function StackedBars({ days, mono, height = 170, hours }: { days: DayBucket[]; mono?: boolean; height?: number; hours?: boolean }) {
   const tip = useTip()
-  const max = Math.max(...days.map(d => d.usd), 0.0001)
-  const today = hours ? 'H' + String(new Date().getHours()).padStart(2, '0') : dayKey(Date.now())
-  const label = (ms: number) => (hours ? hourLabel(ms) : dateShort(ms))
+  const byMonth = !hours && days.length > MAX_DAILY
+  const bars = useMemo(() => (byMonth ? monthly(days) : days), [days, byMonth])
+  const max = Math.max(...bars.map(d => d.usd), 0.0001)
+  const scale = byMonth ? 88 : 100 // room for the amount written above a month
+  const today = hours ? 'H' + String(new Date().getHours()).padStart(2, '0') : byMonth ? dayKey(Date.now()).slice(0, 7) : dayKey(Date.now())
+  const label = (ms: number) => (hours ? hourLabel(ms) : byMonth ? monthShort(ms) : dateShort(ms))
   const families = useMemo(() => {
     const seen = new Set<string>()
     for (const d of days) for (const k of Object.keys(d.byFamily)) if (d.byFamily[k] > 0) seen.add(k)
     return FAMILY_ORDER.filter(f => seen.has(f))
   }, [days])
-  const labels = hours ? days.filter((_, i) => i % 6 === 0).concat(days.slice(-1)) : days.length > 1 ? [days[0], days[Math.floor(days.length / 2)], days[days.length - 1]] : days
+  const labels = byMonth ? bars : hours ? days.filter((_, i) => i % 6 === 0).concat(days.slice(-1)) : days.length > 1 ? [days[0], days[Math.floor(days.length / 2)], days[days.length - 1]] : days
   return (
     <div>
-      <div className={'sbars' + (days.length <= 3 ? ' few' : '')} style={{ height }} onMouseLeave={tip.hide}>
-        {days.map(d => (
+      <div className={'sbars' + (bars.length <= 3 ? ' few' : bars.length > 45 ? ' many' : '')} style={{ height }} onMouseLeave={tip.hide}>
+        {bars.map(d => (
           <div key={d.day} className={'c' + (d.day === today ? ' today' : '')}
             onMouseMove={e => tip.show(e, (
               <div>
-                <b>{hours ? `${hourLabel(d.ms)}–${hourLabel(d.ms + 3_600_000)}` : dateShort(d.ms)}</b> · {usd(d.usd)}
+                <b>{hours ? `${hourLabel(d.ms)}–${hourLabel(d.ms + 3_600_000)}` : label(d.ms)}</b> · {usd(d.usd)}
                 {!mono && families.filter(f => (d.byFamily[f] ?? 0) > 0).map(f => (
                   <div key={f} className="tr"><span><i className={familyById(f).cls} />{familyById(f).label}</span><span>{usd(d.byFamily[f])}</span></div>
                 ))}
               </div>
             ))}>
             {mono
-              ? <div className="one" style={{ height: `${(d.usd / max) * 100}%` }} />
+              ? <div className="one" style={{ height: `${(d.usd / max) * scale}%` }} />
               : families.map(f => (d.byFamily[f] ?? 0) > 0 && (
-                <div key={f} className={'s ' + familyById(f).cls} style={{ height: `${((d.byFamily[f] ?? 0) / max) * 100}%` }} />
+                <div key={f} className={'s ' + familyById(f).cls} style={{ height: `${((d.byFamily[f] ?? 0) / max) * scale}%` }} />
               ))}
+            {byMonth && d.usd > 0 && <small>${compact(d.usd)}</small>}
           </div>
         ))}
       </div>
-      <div className="xax">{labels.map(d => <span key={d.day}>{label(d.ms)}</span>)}</div>
+      <div className={'xax' + (byMonth ? ' months' : '')}>{labels.map(d => <span key={d.day}>{label(d.ms)}</span>)}</div>
       {!mono && families.length > 0 && (
         <div className="legend">{families.map(f => <span key={f}><i className={familyById(f).cls} />{familyById(f).label}</span>)}</div>
       )}

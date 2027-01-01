@@ -5,7 +5,7 @@ import { useApp } from '../App'
 import { Panel } from '../components/ui'
 import { applyFilters, DataTable, type Col, type Filters } from '../components/table'
 import { compact, dateTime, int, usd } from '../lib/format'
-import { t } from '../lib/i18n'
+import { t, tl } from '../lib/i18n'
 import { modelLabel } from '../lib/models'
 import type { Session, SubagentCall } from '../lib/types'
 import { ProjectName } from './Sessions'
@@ -78,7 +78,7 @@ export function Subagents() {
       <div className="row wrap toolbar">
         {byTool.map(([tool, n]) => <span key={tool} className="chip"><i className={'mdot t-' + tool} />{t('tool.' + tool)}<b className="mono">{int(n)}</b></span>)}
         {nFilters > 0 && <button className="link" onClick={() => setFilters({})}>{t('tbl.clear')} ({nFilters})</button>}
-        <span className="note">{shown.length} {t('sessions').toLowerCase()} · {usd(shown.reduce((a, x) => a + x.usd, 0))}</span>
+        <span className="note">{shown.length} {tl('sessions')} · {usd(shown.reduce((a, x) => a + x.usd, 0))}</span>
       </div>
       <Panel flush>
         {items.length === 0 ? <div className="empty">{t('sa.empty')}</div> : (

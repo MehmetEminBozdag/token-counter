@@ -51,7 +51,7 @@ export function Plans() {
               const u = passed ? 0 : (w.usedPercent ?? 0) / 100
               return (
                 <Meter key={w.id} tone={u > 0.85 ? 'bad' : u > 0.6 ? 'warn' : undefined}
-                  label={<span>{t('pl.w.' + w.id)} <span className="dim">· {t('pl.resets')} {reset ? (passed ? t('pl.wasReset') : dateTime(reset)) : '—'}</span></span>}
+                  label={<span>{t('pl.w.' + w.id)} {reset != null && !passed && <span className="dim">· {t('pl.resets')} {dateTime(reset)}</span>}</span>}
                   value={passed ? t('pl.wasReset') : w.usedPercent == null ? '—'
                     : `${per(w.usedPercent)} · ${per(Math.max(0, 100 - Math.round(w.usedPercent)))} ${t('pl.left')}`} ratio={u} />
               )

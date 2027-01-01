@@ -14,6 +14,8 @@ function markDocument(): void {
 markDocument()
 
 export function getLang(): Lang { return lang }
+/** A label in lower case by the language's own rules: plain toLowerCase turns the Turkish "İstek" into "i̇stek". */
+export function tl(key: string): string { return t(key).toLocaleLowerCase(lang) }
 export function setLang(l: Lang): void {
   lang = l
   markDocument()
@@ -77,6 +79,10 @@ const D: Record<string, [string, string]> = {
   'ov.waste': ['İyileştirme sinyalleri', 'Improvement signals'], 'ov.review': ['İncele', 'Review'],
   // spend
   'sp.dailyByModel': ['Modele göre günlük harcama', 'Daily spend by model'], 'sp.hourlyByModel': ['Modele göre saatlik harcama (bugün)', 'Hourly spend by model (today)'], 'sp.byProject': ['Projeye göre', 'By project'],
+  'sp.monthlyByModel': ['Modele göre aylık toplam', 'Monthly total by model'],
+  'ov.monthly': ['Aylık toplam harcama', 'Monthly total spend'], 'total': ['Toplam', 'Total'], 'ov.day': ['gün', 'day'],
+  'ov.fewDays': ['yalnız {n} günlük veriye dayanıyor', 'based on only {n} day(s) of data'],
+  'se.nTasks': ['{n} görev', '{n} tasks'],
   'sp.flow': ['Maliyet akışı · model → proje', 'Cost flow · model → project'],
   'sp.byBranch': ['Git dalına göre', 'By git branch'], 'sp.noBranch': ['Bu dönemde dal bilgisi olan harcama yok', 'No spend with a known branch in this period'],
   'sp.branchCoverage': ['harcamanın {p} kadarında dal biliniyor', 'branch known for {p} of spend'],

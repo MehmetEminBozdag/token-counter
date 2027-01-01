@@ -6,7 +6,7 @@ import type { Session } from '../lib/types'
 import { ProjectName } from './Sessions'
 import { sessionsIn, wasteGroups } from '../lib/aggregate'
 import { compact, pct } from '../lib/format'
-import { has, t } from '../lib/i18n'
+import { has, t, tl } from '../lib/i18n'
 
 export function wasteTitle(id: string, fallback: string): string {
   return has('w.' + id) ? t('w.' + id) : fallback
@@ -47,7 +47,7 @@ export function Optimize() {
           { id: 'waste', label: `${t('ov.waste')} · ${groups.length}` },
           { id: 'context', label: t('op.contextHeavy') },
         ]} />
-        <span className="note">{analysed} / {sessions.length} {t('sessions').toLowerCase()} · {t('op.forks')}</span>
+        <span className="note">{analysed} / {sessions.length} {tl('sessions')} · {t('op.forks')}</span>
       </div>
       {tab === 'waste' ? (
         <Panel title={`${groups.length} ${t('op.findings')}`} right={<span>{t('op.signal')}</span>} flush>

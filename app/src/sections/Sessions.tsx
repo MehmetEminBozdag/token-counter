@@ -6,7 +6,7 @@ import { sessionsIn } from '../lib/aggregate'
 import { compact, dateTime, duration, elapsed, int, usd } from '../lib/format'
 import { layoutTasks } from '../lib/timeline'
 import { familyActiveSec, runActiveSec, taskWork, type RunInfo, type TaskWork } from '../lib/taskwork'
-import { has, t } from '../lib/i18n'
+import { has, t, tl } from '../lib/i18n'
 import { useLiveSessions } from '../lib/live'
 import { setApproval, useResumeSettings } from '../lib/resume'
 import { AutoTag, LimitCards } from '../tray/Limits'
@@ -151,7 +151,7 @@ export function Sessions() {
         {projectSel && <span className="chip"><i className="pdot" style={{ background: projectColor(projectSel) }} />{projectSel}
           <button aria-label={t('tbl.reset')} onClick={() => setFilters(f => { const n = { ...f }; delete n.project; return n })}>×</button></span>}
         {nFilters > 0 && <button className="link" onClick={() => setFilters({})}>{t('tbl.clear')} ({nFilters})</button>}
-        <span className="note">{shown.length} {t('sessions').toLowerCase()} · {usd(shown.reduce((a, x) => a + x.usd, 0))}</span>
+        <span className="note">{shown.length} {tl('sessions')} · {usd(shown.reduce((a, x) => a + x.usd, 0))}</span>
         <span className="sp" />
         <label className="switch" title={t('tbl.filtersHint')}>
           <input type="checkbox" checked={showFilters} onChange={e => setShowFilters(e.target.checked)} />
@@ -274,8 +274,8 @@ function Detail({ s, inherited = [], runs = [] }: { s: Session; inherited?: Task
         {s.source === 'history' && <span className="pill warn">{t('se.history')}</span>}
         {s.forkTasks > 0 && <span className="pill">{s.forkTasks} {t('se.fork')}</span>}
         {s.efforts.length > 0 && <span className="pill">effort: {s.efforts.join(', ')}</span>}
-        <span className="pill">{int(s.requests)} {t('calls').toLowerCase()}</span>
-        {s.messages > 0 && <span className="pill">{int(s.messages)} {t('se.tasks').toLowerCase()}</span>}
+        <span className="pill">{int(s.requests)} {tl('calls')}</span>
+        {s.messages > 0 && <span className="pill">{t('se.nTasks', { n: int(s.messages) })}</span>}
         <span className="pill"><i className="pdot" style={{ background: projectColor(s.project) }} /> {s.project || '—'}</span>
         <span className="pill">{dateTime(Date.parse(s.start))} → {dateTime(Date.parse(s.end))}</span>
         {s.providerCostUSD != null && <span className="pill">{t('se.provider')}: {usd(s.providerCostUSD)}</span>}
@@ -314,7 +314,7 @@ function Detail({ s, inherited = [], runs = [] }: { s: Session; inherited?: Task
           {models.map(([m, c]) => (
             <div className="li" key={m}>
               <i className={'mdot ' + familyOf(m).cls} />
-              <div className="lx"><b>{modelLabel(m)}</b><span>{int(c.requests)} {t('calls').toLowerCase()} · {compact(c.input + c.output + c.cacheRead + c.cacheWrite)} tok</span></div>
+              <div className="lx"><b>{modelLabel(m)}</b><span>{int(c.requests)} {tl('calls')} · {compact(c.input + c.output + c.cacheRead + c.cacheWrite)} tok</span></div>
               <span className="val">{usd(c.usd)}</span>
             </div>
           ))}

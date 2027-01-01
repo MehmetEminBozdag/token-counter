@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { buildRows, filterRows, periodRange, type PeriodId, type Range, type Row, type ToolFilter } from './lib/aggregate'
 import { useSnapshot } from './lib/data'
 import { ago } from './lib/format'
-import { getLang, setLang, t, type Lang } from './lib/i18n'
+import { getLang, setLang, t, tl, type Lang } from './lib/i18n'
 import type { Session, Snapshot } from './lib/types'
 import { Icon, Logo, Seg, TipHost } from './components/ui'
 import { Overview } from './sections/Overview'
@@ -132,7 +132,7 @@ export function App() {
             {Icon.settings}{t('nav.settings')}<span className="k">⌘,</span>
           </button>
           <div className="status">
-            {built ? <>{built.sessions.size} {t('sessions').toLowerCase()} · <b>{ago(loadedAt)}</b></> : t('loading')}
+            {built ? <>{built.sessions.size} {tl('sessions')} · <b>{ago(loadedAt)}</b></> : t('loading')}
           </div>
         </nav>
         <main className="ct">

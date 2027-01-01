@@ -5,7 +5,7 @@ import { Heatmap, StackedBars } from '../components/charts'
 import { addDays, cacheHitRate, daily, filterRows, groupBy, heatmap, modelEfficiency, monthPace, periodRange, sessionsIn,
   startOfDay, streak, totals, wasteGroups, type PeriodId, type Row, type ToolFilter } from '../lib/aggregate'
 import { compact, dateShort, int, pct, usageCost, usd } from '../lib/format'
-import { t } from '../lib/i18n'
+import { t, tl } from '../lib/i18n'
 import { familyOf, modelLabel, projectColor } from '../lib/models'
 import { wasteTitle } from '../sections/Optimize'
 
@@ -42,7 +42,7 @@ export function useUsage(all: Row[] | null, period: PeriodId, tool: ToolFilter) 
     for (const m of modelEfficiency(sessions).values()) { edits += m.editTurns; oneShot += m.oneShotTurns }
     return {
       tot, allTools, byTool, delta,
-      trend: { days, span, total: trendTotal, prev, avg: trendTotal.unpriced ? null : active.length ? trendTotal.usd / active.length : 0,
+      trend: { days, span, total: trendTotal, prev, avg: active.length ? trendTotal.usd / active.length : 0,
         peak: days.reduce((m, d) => (d.usd > m.usd ? d : m), days[0]), yesterday: days.find(d => d.ms === addDays(today, -1)) },
       models: groupBy(rows, r => r.model).filter(g => g.usd > 0 || g.tokens > 0 || g.unpriced > 0),
       projects: groupBy(rows, r => r.session.project || '—').slice(0, 6),
@@ -76,7 +76,7 @@ export function Hero({ u, period }: { u: U; period: PeriodId }) {
       <div className="cb-h"><span className="cb-dot" />{t(`p.${period}.long`)}</div>
       <div className="cb-hrow">
         <div className="cb-amount">{usageCost(u.tot)}</div>
-        <div className="cb-side"><b className="mono">{int(u.tot.requests)}</b> {t('calls').toLowerCase()}<br />
+        <div className="cb-side"><b className="mono">{int(u.tot.requests)}</b> {tl('calls')}<br />
           <span>{t('cb.atLeast', { n: int(u.tot.sessions) })}</span></div>
       </div>
       {u.tot.unpriced > 0 && <div className="cb-sub">{t('cb.missingPrice', { n: int(u.tot.unpriced) })}</div>}
@@ -95,10 +95,10 @@ export function Trend({ u }: { u: U }) {
       {total.unpriced > 0 && <div className="cb-sub">{t('cb.missingPrice', { n: int(total.unpriced) })}</div>}
       <StackedBars days={u.trend.days} height={104} />
       <div className="cb-stats">
-        <div><span>{t('tu.avg')}</span><b>{usd(u.trend.avg)}</b></div>
-        <div><span>{t('peak')}</span><b>{!total.unpriced && u.trend.peak && u.trend.peak.usd > 0 ? usd(u.trend.peak.usd) : '—'}</b>
-          {!total.unpriced && u.trend.peak && u.trend.peak.usd > 0 && <em>{dateShort(u.trend.peak.ms)}</em>}</div>
-        <div><span>{t('yesterday')}</span><b>{total.unpriced ? '—' : usd(u.trend.yesterday?.usd ?? 0)}</b></div>
+        <div><span>{t('tu.avg')}</span><b>{u.trend.total.unpriced ? '≥' : ''}{usd(u.trend.avg)}</b></div>
+        <div><span>{t('peak')}</span><b>{u.trend.peak && u.trend.peak.usd > 0 ? (total.unpriced ? '≥' : '') + usd(u.trend.peak.usd) : '—'}</b>
+          {u.trend.peak && u.trend.peak.usd > 0 && <em>{dateShort(u.trend.peak.ms)}</em>}</div>
+        <div><span>{t('yesterday')}</span><b>{(total.unpriced ? '≥' : '') + usd(u.trend.yesterday?.usd ?? 0)}</b></div>
       </div>
     </div>
   )
@@ -113,7 +113,7 @@ export function Calendar({ u }: { u: U }) {
       <div className="cb-stats">
         <div><span>{t('cb.streak')}</span><b>{u.streak.current} {t('cb.days')}</b></div>
         <div><span>{t('ov.activeDays')}</span><b>{u.tot.activeDays}</b></div>
-        <div><span>{t('tu.avg')}</span><b>{usd(u.trend.avg)}</b></div>
+        <div><span>{t('tu.avg')}</span><b>{u.trend.total.unpriced ? '≥' : ''}{usd(u.trend.avg)}</b></div>
       </div>
     </div>
   )
@@ -156,7 +156,7 @@ export function Models({ u }: { u: U }) {
           <b className="mono cb-v">{usageCost(m)}</b><span className="mono cb-n">{int(m.requests)}</span>
         </div>
       ))}
-      <div className="cb-foot">{t('tokens')} {compact(u.tot.input)} in · {compact(u.tot.output)} out · {pct(cacheHitRate(u.tot))} {t('cacheHit').toLowerCase()}</div>
+      <div className="cb-foot">{t('tokens')} {compact(u.tot.input)} in · {compact(u.tot.output)} out · {pct(cacheHitRate(u.tot))} {tl('cacheHit')}</div>
     </section>
   )
 }
@@ -170,7 +170,7 @@ export function Projects({ u }: { u: U }) {
       {u.projects.map(p => (
         <div className="cb-li" key={p.key}>
           <div className="cb-bar"><i style={{ width: `${Math.max(3, (p.usd / max) * 100)}%`, background: projectColor(p.key) }} /></div>
-          <div className="cb-x"><b>{p.key}</b><span>{p.sessions} {t('sessions').toLowerCase()} · {compact(p.tokens)} tok</span></div>
+          <div className="cb-x"><b>{p.key}</b><span>{p.sessions} {tl('sessions')} · {compact(p.tokens)} tok</span></div>
           <b className="mono cb-v">{usageCost(p)}</b>
         </div>
       ))}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRows, daily, filterRows, flows, groupBy, monthPace, periodRange, streak, totals, wasteGroups } from './aggregate'
+import { buildRows, daily, dayMs, monthly, filterRows, flows, groupBy, monthPace, periodRange, streak, totals, wasteGroups } from './aggregate'
 import { applyFilters, sortRows, type Col } from '../components/table'
 import { runActiveSec } from './taskwork'
 import type { Session, Snapshot, UsageRow } from './types'
@@ -182,5 +182,13 @@ describe('menu bar unread', () => {
     expect(isUnread({ ...s, appRead: false }, { a: 2000 }, 1000)).toBe(false) // clicked here
     expect(isUnread(s, {}, 3000)).toBe(false)                           // finished before first run
     expect(isUnread({ ...s, state: 'running' }, {}, 0)).toBe(false)
+  })
+})
+
+describe('monthly', () => {
+  it('keeps the total and splits by calendar month', () => {
+    const day = (d: string, usd: number) => ({ day: d, ms: dayMs(d), usd, byFamily: { opus: usd }, tokens: 1 })
+    const out = monthly([day('2026-11-30', 2), day('2026-12-01', 3), day('2026-12-31', 4), day('2027-01-01', 5)])
+    expect(out.map(m => [m.day, m.usd, m.byFamily.opus])).toEqual([['2026-11', 2, 2], ['2026-12', 7, 7], ['2027-01', 5, 5]])
   })
 })

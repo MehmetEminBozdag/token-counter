@@ -27,7 +27,7 @@ export function Compare() {
     { label: t('cacheHit'), a: ma ? cacheHitRate(ma) : null, b: mb ? cacheHitRate(mb) : null, fmt: v => pct(v), better: 'high' },
     { label: t('ov.oneShot'), a: ea && ea.editTurns ? ea.oneShotTurns / ea.editTurns : null,
       b: eb && eb.editTurns ? eb.oneShotTurns / eb.editTurns : null, fmt: v => pct(v), better: 'high' },
-    { label: t('cmp.retries'), a: ea ? ea.retries : null, b: eb ? eb.retries : null, fmt: int, better: 'low' },
+    { label: t('cmp.retries'), a: ea ? ea.retries : null, b: eb ? eb.retries : null, fmt: int, better: null }, // a raw count: it grows with use, so it has no winner
     { label: t('sessions'), a: ma?.sessions ?? null, b: mb?.sessions ?? null, fmt: int, better: null },
   ]
   const pick = (v: string, set: (x: string) => void, other?: string) => (
@@ -51,7 +51,7 @@ export function Compare() {
           <tbody>
             {metrics.map(m => {
               const hi = Math.max(m.a ?? 0, m.b ?? 0) || 1
-              const win = m.better && m.a != null && m.b != null && m.a !== m.b
+              const win = m.better && m.a != null && m.b != null && m.fmt(m.a) !== m.fmt(m.b)
                 ? ((m.better === 'low') === (m.a < m.b) ? 'a' : 'b') : null
               return (
                 <tr key={m.label}>

@@ -69,6 +69,10 @@ export function dateShort(ms: number): string {
   return new Date(ms).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })
 }
 
+export function monthShort(ms: number): string {
+  return new Date(ms).toLocaleDateString(locale(), { month: 'short' })
+}
+
 export function dateTime(ms: number): string {
   return new Date(ms).toLocaleString(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 }

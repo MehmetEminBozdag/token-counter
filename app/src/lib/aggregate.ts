@@ -288,6 +288,22 @@ export function daily(rows: Row[], range: Range, familyOf: (model: string) => st
   return out
 }
 
+/** More daily bars than this do not fit a panel (they were clipped at the right, newest first): show months. */
+export const MAX_DAILY = 92
+
+export function monthly(days: DayBucket[]): DayBucket[] {
+  const out = new Map<string, DayBucket>()
+  for (const d of days) {
+    const key = d.day.slice(0, 7)
+    let m = out.get(key)
+    if (!m) { m = { day: key, ms: d.ms, usd: 0, byFamily: {}, tokens: 0 }; out.set(key, m) }
+    m.usd += d.usd
+    m.tokens += d.tokens
+    for (const [f, v] of Object.entries(d.byFamily)) m.byFamily[f] = (m.byFamily[f] ?? 0) + v
+  }
+  return [...out.values()]
+}
+
 export interface Group { key: string; usd: number; tokens: number; requests: number; unpriced: number; sessions: number; input: number;
   output: number; cacheRead: number; cacheWrite: number; activeSec: number; lastTs: number }
 
