@@ -104,6 +104,7 @@ const D: Record<string, [string, string]> = {
   'pl.q.left': ['Ne kadar limitim kaldı?', 'How much limit is left?'], 'pl.q.worth': ['Aboneliğim parasını çıkarıyor mu?', 'Does the subscription pay off?'],
   'pl.renewed': ['pencere yenilendi', 'the window has reset'], 'pl.renews': ['{at} yenilenir', 'resets {at}'], 'pl.renewUnknown': ['yenilenme saati bilinmiyor', 'reset time unknown'],
   'pl.used': ['{p} kullanıldı', '{p} used'], 'pl.pastUnused': ['Son 14 günde {n} pencerede ortalama {p} kullanılmadan yenilendi.', 'In the last 14 days, {p} was left unused on average over {n} windows.'],
+  'pl.live': ['Değer Claude\'un /usage komutundan gelir; kota harcamaz.', 'Read from Claude\'s /usage command; uses no quota.'],
   'pl.pick': ['Planını seç', 'Pick your plan'],
   'pl.worthLast': ['Geçen ay {paid} ödedin; aynı kullanım API ile {api} tutardı: {x} katı.', 'Last month you paid {paid}; the same use would cost {api} through the API: {x}×.'],
   'pl.worthNow': ['Bu ay şu ana kadar API eşdeğeri: {api}', 'API equivalent so far this month: {api}'],

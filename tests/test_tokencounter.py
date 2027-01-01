@@ -1,7 +1,8 @@
-import importlib.util, json, os, pathlib, subprocess, sys, tempfile, unittest
+import datetime, importlib.util, json, os, pathlib, subprocess, sys, tempfile, unittest
 
 KOK = pathlib.Path(__file__).resolve().parents[1]
 CLI = KOK / 'scripts' / 'tokencounter.py'
+os.environ['TOKEN_COUNTER_CLAUDE_CLI'] = ''   # testler gerçek claude'u çağırmaz
 
 
 def yukle(ortam):
@@ -97,6 +98,25 @@ class TokenCounterTest(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)['version'], app)
         r = subprocess.run([sys.executable, '-I', str(CLI)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
+
+
+
+
+class ClaudeLimitTests(unittest.TestCase):
+    METIN = ('Current session: 34% used \u00b7 resets Jan 1 at 4pm (Europe/Istanbul)\n'
+             'Current week (all models): 90% used \u00b7 resets Jan 5 at 12pm (Europe/Istanbul)\n')
+
+    def test_usage_output_gives_both_windows(self):
+        tc = yukle({})
+        a, b = tc.kullanim_metni(self.METIN)
+        self.assertEqual((a['id'], a['usedPercent'], b['id'], b['usedPercent']), ('5h', 34.0, 'weekly', 90.0))
+        self.assertEqual(b['resetsAt'] - a['resetsAt'], 3 * 86400 + 20 * 3600)
+
+    def test_new_year_and_time_only_resets(self):
+        tc = yukle({})
+        now = datetime.datetime(2026, 12, 31, 23, 0, tzinfo=datetime.timezone.utc)
+        self.assertEqual(tc._sifirlanma('Jan 1 at 1am', 'UTC', now) - int(now.timestamp()), 7200)
+        self.assertEqual(tc._sifirlanma('1:30am', 'UTC', now) - int(now.timestamp()), 9000)
 
 
 if __name__ == '__main__':

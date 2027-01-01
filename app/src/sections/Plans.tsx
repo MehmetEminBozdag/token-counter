@@ -54,7 +54,7 @@ export function Plans() {
           const times = (v: number) => (v / plan!.usd).toLocaleString(undefined, { maximumFractionDigits: 1 })
           return (
             <Panel key={tool} title={<span className="row"><i className={'mdot t-' + tool} />{t('tool.' + tool)}</span>}
-              right={limit && tool === 'codex' ? <span>{t('pl.recorded')} {ago(Date.parse(limit.recordedAt))}</span> : limit?.estimated ? <span>{t('pl.estimated')}</span> : null}>
+              right={limit && !limit.estimated ? <span>{t('pl.recorded')} {ago(Date.parse(limit.recordedAt))}</span> : limit?.estimated ? <span>{t('pl.estimated')}</span> : null}>
               <h4 className="q">{t('pl.q.left')}</h4>
               {!limit && <div className="empty">{t('pl.noLimits')}</div>}
               {limit?.windows.map(w => {
@@ -75,7 +75,7 @@ export function Plans() {
                 )
               })}
               {limit && <p className="note">{limit.estimated && limit.basis
-                ? t('pl.estimatedNote', { n: limit.basis.stops, limit: usd(limit.basis.limitUSD), cur: usd(limit.basis.currentUSD) }) : t('pl.stale')}</p>}
+                ? t('pl.estimatedNote', { n: limit.basis.stops, limit: usd(limit.basis.limitUSD), cur: usd(limit.basis.currentUSD) }) : tool === 'claude' ? t('pl.live') : t('pl.stale')}</p>}
               <h4 className="q">{t('pl.q.worth')}</h4>
               <select className="pop" value={plans[tool]} onChange={e => set(tool, e.target.value)} aria-label={t('pl.plan')}>
                 <option value="">{t('pl.pick')}</option>

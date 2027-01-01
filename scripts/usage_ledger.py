@@ -1194,15 +1194,7 @@ def claude_limit_estimate(calls, hits, now_ms):
     last_stop = max([h for h in hits if now_ms - LIMIT_WINDOW_MS < h <= now_ms], default=None)
     start = last_stop if last_stop is not None else now_ms - LIMIT_WINDOW_MS
     current = sum(c for t, c in calls if start <= t <= now_ms)
-    # Finished windows of the last two weeks: a window opens with the first call after the previous one closed.
-    past, opened, spent = [], None, 0.0
-    for t, c in calls + [(now_ms + 2 * LIMIT_WINDOW_MS, 0)]:
-        if opened is None or t >= opened + LIMIT_WINDOW_MS:
-            if opened is not None and now_ms - 14 * 86400000 <= opened <= now_ms - LIMIT_WINDOW_MS:
-                past.append([int((opened + LIMIT_WINDOW_MS) / 1000), round(min(100.0, 100.0 * spent / limit), 1)])
-            opened, spent = t, 0.0
-        spent += c
-    return {'past': past, 'usedPercent': round(min(100.0, 100.0 * current / limit), 1), 'limitUSD': round(limit, 2),
+    return {'usedPercent': round(min(100.0, 100.0 * current / limit), 1), 'limitUSD': round(limit, 2),
             'currentUSD': round(current, 2), 'stops': len(full),
             # a window that started over at a stop resets 5 h after the stop at the latest; otherwise unknown
             'resetsAt': int((last_stop + LIMIT_WINDOW_MS) / 1000) if last_stop is not None else None}

@@ -10,7 +10,7 @@ import { modelLabel } from '../lib/models'
 import type { Session } from '../lib/types'
 
 export const WINDOWS: { tool: 'claude' | 'codex'; minutes: number; label: string }[] = [
-  { tool: 'claude', minutes: 300, label: 'pl.w.5h' }, { tool: 'codex', minutes: 300, label: 'pl.w.5h' },
+  { tool: 'claude', minutes: 300, label: 'pl.w.5h' }, { tool: 'claude', minutes: 10080, label: 'pl.w.weekly' }, { tool: 'codex', minutes: 300, label: 'pl.w.5h' },
   { tool: 'codex', minutes: 10080, label: 'pl.w.weekly' },
 ]
 

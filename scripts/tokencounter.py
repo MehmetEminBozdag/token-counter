@@ -10,7 +10,7 @@ Kullanım:
   tokencounter.py version
 Çıkış kodları: 0 başarı, 2 kullanım hatası, 1 beklenmeyen hata (stderr'de tek satır JSON).
 """
-import argparse, datetime, glob, hashlib, importlib.util, json, os, re, sys
+import argparse, datetime, glob, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True   # kurulu skill klasörüne incelenemeyen .pyc bırakma
 
 SURUM = '0.3.0'   # = app/package.json version (the menu shows this one)
@@ -203,6 +203,103 @@ def claude_limit_tahmini(t):
                          'resetsAt': t.get('resetsAt')}]}
 
 
+_KULLANIM = re.compile(r'^Current (session|week \(all models\)): (\d+(?:\.\d+)?)% used(?:.*?resets ([^(\n]+?) \(([^)\n]+)\))?', re.M)
+_SIFIRLANMA = re.compile(r'(?:([A-Z][a-z]{2}) (\d{1,2})(?:, (\d{4}))? at )?(\d{1,2})(?::(\d{2}))? ?([ap]m)$')
+_AYLAR = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
+
+
+def _sifirlanma(metin, dilim, simdi=None):
+    """'Jan 5 at 12pm' + 'Europe/Istanbul' -> epoch saniye; tarih yoksa bir sonraki o saat."""
+    m = _SIFIRLANMA.match((metin or '').strip())
+    if not m:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(dilim)
+    except Exception:   # tzdata olmayan sistem: yerel saat
+        tz = None
+    simdi = simdi or datetime.datetime.now(tz)
+    ay, gun, yil, saat, dakika, oo = m.groups()
+    try:
+        d = simdi.replace(hour=int(saat) % 12 + (12 if oo == 'pm' else 0), minute=int(dakika or 0), second=0, microsecond=0)
+        if ay:
+            adaylar = [d.replace(year=y, month=_AYLAR.index(ay) + 1, day=int(gun))
+                       for y in ([int(yil)] if yil else (d.year - 1, d.year, d.year + 1))]
+            d = min(adaylar, key=lambda x: abs((x - simdi).total_seconds()))
+        elif d <= simdi:
+            d += datetime.timedelta(days=1)
+    except ValueError:
+        return None
+    return int(d.timestamp())
+
+
+def kullanim_metni(metin):
+    """`claude -p /usage` çıktısından 5 saatlik ve haftalık pencereler."""
+    pencereler = []
+    for ad, yuzde, zaman, dilim in _KULLANIM.findall(metin or ''):
+        hafta = ad != 'session'
+        pencereler.append({'id': 'weekly' if hafta else '5h', 'usedPercent': float(yuzde),
+                           'windowMinutes': 10080 if hafta else 300, 'resetsAt': _sifirlanma(zaman, dilim)})
+    return pencereler
+
+
+def _claude_cli():
+    ayar = os.environ.get('TOKEN_COUNTER_CLAUDE_CLI')   # testler için; boş = kapalı
+    if ayar is not None:
+        return ayar or None
+    ev = os.path.expanduser('~')
+    for y in (os.path.join(ev, '.local/bin/claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude',
+              os.path.join(ev, '.claude/local/claude')):
+        if os.path.isfile(y):
+            return y
+    return shutil.which('claude')
+
+
+def claude_gercek_limit(yol, tazelik=120):
+    """Claude'un kendi `/usage` komutundan gerçek limit yüzdeleri (model çağrısı yok, kota harcamaz).
+    (limit | None, biten pencereler) döner. Ölçümler `yol`da saklanır: sık sorulmaz ve biten pencerelerin son
+    yüzdesi buradan bilinir. Okunamazsa eski ölçüm, penceresi bitmediyse, kullanılır."""
+    try:
+        with open(yol, encoding='utf-8') as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    simdi = time.time()
+    cli = _claude_cli()
+    if cli and simdi - d.get('denendi', 0) >= d.get('bekle', tazelik):
+        pencereler = []
+        try:
+            r = subprocess.run([cli, '-p', '/usage', '--safe-mode', '--no-session-persistence', '--output-format', 'json'],
+                               capture_output=True, text=True, timeout=25, stdin=subprocess.DEVNULL,
+                               cwd=tempfile.gettempdir())
+            pencereler = kullanim_metni(json.loads(r.stdout).get('result'))
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            pass
+        d['denendi'] = simdi
+        d['bekle'] = tazelik if pencereler else 1800   # okuyamayan CLI sürekli denenmez
+        if pencereler:
+            d['olculdu'], d['pencereler'] = simdi, pencereler
+            gecmis = d.setdefault('gecmis', {})
+            for p in pencereler:
+                if p['resetsAt']:
+                    gecmis['%d:%d' % (p['windowMinutes'], p['resetsAt'])] = p['usedPercent']
+            for k in [k for k in gecmis if int(k.split(':')[1]) < simdi - 60 * 86400]:
+                del gecmis[k]
+        try:
+            os.makedirs(os.path.dirname(yol), exist_ok=True)
+            with open(yol, 'w', encoding='utf-8') as f:
+                json.dump(d, f)
+        except OSError:
+            pass
+    biten = [{'tool': 'claude', 'minutes': int(k.split(':')[0]), 'resetsAt': int(k.split(':')[1]), 'usedPercent': v}
+             for k, v in sorted((d.get('gecmis') or {}).items()) if int(k.split(':')[1]) <= simdi]
+    canli = [p for p in d.get('pencereler') or [] if (p.get('resetsAt') or 0) > simdi]
+    if not canli:
+        return None, biten
+    kayit = datetime.datetime.fromtimestamp(d['olculdu'], datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return {'tool': 'claude', 'recordedAt': kayit, 'plan': None, 'windows': canli}, biten
+
+
 def codex_limitleri():
     """Codex kayıtlarındaki en yeni oran sınırı ölçümü (istek göndermez). Kayıt eski olabilir: zamanı döner.
     Son değişen dosyanın değil, son 20 dosyadaki en yeni ölçümün alınması gerekir: bir alt ajanın kaydı üst konuşmayla
@@ -366,9 +463,6 @@ def kullanim(kalici=True):
         onbellek['v'] = None   # diskteki her kayıt yeniden okunur; ham kaydı silinmişler defterden sayılmaya devam eder
     saatlik, claude_limit, sinyal = {}, {}, {}
     satirlar, oturumlar, fiyatsiz = defter.build(onbellek, _proje_bulucu(), saatlik, claude_limit, sinyal)
-    sinyal['windows'] = sinyal.get('windows', []) + [
-        {'tool': 'claude', 'minutes': 300, 'resetsAt': r, 'usedPercent': u, 'estimated': True}
-        for r, u in claude_limit.pop('past', [])]
     if kalici:
         try:
             depo.save(onbellek)
@@ -440,6 +534,9 @@ def snapshot(onbellekli=True):
         except OSError:
             pass
     kul = kullanim(onbellekli)
+    gercek, biten = claude_gercek_limit(os.path.join(os.path.dirname(yol), 'claude-limit.json'))
+    if kul.get('signals') is not None:
+        kul['signals']['windows'] = kul['signals'].get('windows', []) + biten
     return {
         'schema': SEMA, 'version': SURUM,
         'generatedAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
@@ -448,7 +545,7 @@ def snapshot(onbellekli=True):
         'config': {'projectsRoot': ozet.DEV, 'configPath': ozet.ayar_yolu()},
         'usage': kul,
         'sessions': oturumlar,
-        'limits': [x for x in (codex_limitleri(), claude_limit_tahmini(kul.get('claudeLimit'))) if x],
+        'limits': [x for x in (codex_limitleri(), gercek or claude_limit_tahmini(kul.get('claudeLimit'))) if x],
         'orkestra': {'records': orkestra_kayitlari()},
         'backups': yedek_durumu(),
     }
