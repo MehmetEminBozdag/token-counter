@@ -637,3 +637,19 @@ button.auto-tag:hover { background: color-mix(in srgb, var(--accent) 26%, transp
 .lim-main .lim { flex-direction: row; flex-wrap: wrap; align-items: stretch; margin: 0 0 10px; }
 .lim-main .lim-h { flex-basis: 100%; }
 .lim-main .lim-row { flex: 0 1 360px; }
+
+/* search inside conversations */
+.found { overflow: auto; max-height: calc(100vh - 230px); }
+.hit { padding: 10px 0; border-top: 1px solid var(--line); }
+.hit:first-child { border-top: 0; padding-top: 0; }
+.hit .row { gap: 8px; min-width: 0; }
+.hit-title { font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.hit .sp { flex: 1; }
+.snip { display: flex; gap: 10px; margin-top: 5px; font-size: 11.5px; color: var(--mut); line-height: 1.5; user-select: text; }
+.snip .who { flex: 0 0 34px; color: var(--mut2); }
+.snip mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--ink); border-radius: 2px; }
+
+/* plan cards */
+h4.q { font-size: 12.5px; font-weight: 600; margin: 4px 0 8px; } .lim-card { margin-bottom: 12px; }
+.lim-card .big { font-size: 26px; font-weight: 640; letter-spacing: -.02em; } .lim-card .big small { font-size: 12px; font-weight: 500; color: var(--mut2); }
+.worth { font-size: 12.5px; margin: 10px 0 6px; line-height: 1.5; }

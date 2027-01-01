@@ -14,6 +14,7 @@ mod notices;
 mod reopen;
 #[cfg(target_os = "macos")]
 mod panel;
+mod search;
 mod resume;
 
 use std::io::Read;
@@ -166,6 +167,12 @@ async fn snapshot(app: tauri::AppHandle, force: bool) -> Result<String, CoreErro
     })
     .await
     .map_err(|e| err("join", e.to_string()))?
+}
+
+/// Words the user typed, looked up in the conversation records (`search.rs`; read only).
+#[tauri::command]
+async fn search_chats(query: String) -> Result<search::Found, CoreError> {
+    tauri::async_runtime::spawn_blocking(move || search::search(&query)).await.map_err(|e| err("join", e.to_string()))
 }
 
 struct LiveState(Mutex<live::Live>);
@@ -559,7 +566,7 @@ pub fn run() {
         .manage(CoreLock(Mutex::new(())))
         .manage(LiveState(Mutex::new(live::Live::default())))
         .manage(PopoverHidden(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![snapshot, live_sessions, open_main, open_session, quit, resume_settings,
+        .invoke_handler(tauri::generate_handler![snapshot, search_chats, live_sessions, open_main, open_session, quit, resume_settings,
             set_resume_settings, set_resume_approval, set_switch, resume_now, cancel_resume])
         .setup(|app| {
             let tray = WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html".into()))

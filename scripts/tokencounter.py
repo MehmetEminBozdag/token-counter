@@ -364,8 +364,11 @@ def kullanim(kalici=True):
     onbellek = depo.load()
     if not kalici:
         onbellek['v'] = None   # diskteki her kayıt yeniden okunur; ham kaydı silinmişler defterden sayılmaya devam eder
-    saatlik, claude_limit = {}, {}
-    satirlar, oturumlar, fiyatsiz = defter.build(onbellek, _proje_bulucu(), saatlik, claude_limit)
+    saatlik, claude_limit, sinyal = {}, {}, {}
+    satirlar, oturumlar, fiyatsiz = defter.build(onbellek, _proje_bulucu(), saatlik, claude_limit, sinyal)
+    sinyal['windows'] = sinyal.get('windows', []) + [
+        {'tool': 'claude', 'minutes': 300, 'resetsAt': r, 'usedPercent': u, 'estimated': True}
+        for r, u in claude_limit.pop('past', [])]
     if kalici:
         try:
             depo.save(onbellek)
@@ -387,6 +390,7 @@ def kullanim(kalici=True):
         'rows': satirlar,
         'hourly': saatlik,   # bugün, yerel saat: [saat, araç, model, çağrı, girdi, çıktı, önb.yazma, önb.okuma, $, sıkıştırılmış]
         'sessions': oturumlar,
+        'signals': sinyal,   # long-context spend, limit stops and finished limit windows
         'claudeLimit': claude_limit or None,   # 5 saatlik pencere tahmini (geçmiş limit kesintilerinden)
         'unpricedModels': [m for m in fiyatsiz if m != '<synthetic>'],
         'zstUnreadable': defter.zst_unreadable(),

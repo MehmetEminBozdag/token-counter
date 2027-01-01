@@ -18,6 +18,8 @@ tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-ap
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 memchr = "2"
+# compressed Codex rollouts, searched like the plain ones
+zstd = { version = "0.13", default-features = false }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 # reading the local reset time out of "resets 2:40pm" / "try again at 5:24 AM" (auto-resume)
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }

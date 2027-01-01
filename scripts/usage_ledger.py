@@ -631,6 +631,7 @@ def parse_codex_file(path):
         calls.append([key, e.get('timestamp') or '', model, unc - billed_cw, out, billed_cw, cached, speed, 0])
         pend_user = pend_out = 0
 
+    windows, stopped, limit_hits = {}, set(), []
     try:
         f = _zstd_open(path, 'rb') if path.endswith('.zst') else open(path, 'rb')
     except (OSError, TypeError):
@@ -697,6 +698,21 @@ def parse_codex_file(path):
                     model_s = p['model']
                 continue
             replaying = is_replay(ts)
+            # how far each rate-limit window was used (the highest reading of the window is the last one seen)
+            rl = p.get('rate_limits') if ptype == 'token_count' else None
+            if isinstance(rl, dict):
+                for w in (rl.get('primary'), rl.get('secondary')):
+                    if not isinstance(w, dict):
+                        continue
+                    used, reset, minutes = w.get('used_percent'), w.get('resets_at'), w.get('window_minutes')
+                    if not all(isinstance(x, (int, float)) for x in (used, reset, minutes)):
+                        continue
+                    k = '%d:%d' % (minutes, reset // 900)
+                    if used > windows.get(k, [0, -1])[1]:
+                        windows[k] = [int(reset), used]
+                    if used >= 100 and not replaying and ts and k not in stopped:
+                        stopped.add(k)
+                        limit_hits.append(ts)
             if typ == 'turn_context' and isinstance(p.get('model'), str):
                 model_s = p['model']
                 continue
@@ -807,6 +823,10 @@ def parse_codex_file(path):
         out['spawns'] = spawns
     if headless:
         out['headless'] = True
+    if windows:
+        out['windows'] = windows
+    if limit_hits:
+        out['limitHits'] = limit_hits
     return out
 
 
@@ -1152,6 +1172,9 @@ def link_spawned(sessions, spawns, heads):
 LIMIT_WINDOW_MS = 5 * 3600 * 1000
 
 
+LONG_CONTEXT = 200_000   # tokens sent with one request; above this a conversation is "long"
+
+
 def claude_limit_estimate(calls, hits, now_ms):
     """How full the Claude 5-hour window is, estimated (Claude records no percentage locally): the API-equivalent
     spend in the 5 hours before each past "session limit" stop is what the window held; the median of those is the
@@ -1171,13 +1194,21 @@ def claude_limit_estimate(calls, hits, now_ms):
     last_stop = max([h for h in hits if now_ms - LIMIT_WINDOW_MS < h <= now_ms], default=None)
     start = last_stop if last_stop is not None else now_ms - LIMIT_WINDOW_MS
     current = sum(c for t, c in calls if start <= t <= now_ms)
-    return {'usedPercent': round(min(100.0, 100.0 * current / limit), 1), 'limitUSD': round(limit, 2),
+    # Finished windows of the last two weeks: a window opens with the first call after the previous one closed.
+    past, opened, spent = [], None, 0.0
+    for t, c in calls + [(now_ms + 2 * LIMIT_WINDOW_MS, 0)]:
+        if opened is None or t >= opened + LIMIT_WINDOW_MS:
+            if opened is not None and now_ms - 14 * 86400000 <= opened <= now_ms - LIMIT_WINDOW_MS:
+                past.append([int((opened + LIMIT_WINDOW_MS) / 1000), round(min(100.0, 100.0 * spent / limit), 1)])
+            opened, spent = t, 0.0
+        spent += c
+    return {'past': past, 'usedPercent': round(min(100.0, 100.0 * current / limit), 1), 'limitUSD': round(limit, 2),
             'currentUSD': round(current, 2), 'stops': len(full),
             # a window that started over at a stop resets 5 h after the stop at the latest; otherwise unknown
             'resetsAt': int((last_stop + LIMIT_WINDOW_MS) / 1000) if last_stop is not None else None}
 
 
-def build(cache, project_of, hourly=None, limit_est=None):
+def build(cache, project_of, hourly=None, limit_est=None, signals=None):
     """Returns (rows, sessions, warnings).
 
     cache: dict persisted by the caller ({'v', 'files': {path: {'sig', 'data'}}}); updated in place.
@@ -1229,6 +1260,8 @@ def build(cache, project_of, hourly=None, limit_est=None):
     claude_calls, claude_hits = [], []   # (ms, usd) and limit-stop times, for the Claude 5-hour estimate
     heads = {}           # headless session -> spawn tool that starts it
     ag_times = {}        # Antigravity session -> call times (ms), for its active time
+    long_calls = {}      # (day, tool, session) -> [calls, usd] sent with more than LONG_CONTEXT tokens of context
+    stops, windows = [], {}   # limit stops [ms, tool, session, project]; Codex windows {key: [resetsAt, used %]}
 
     def add(day, tool, model, project, sid, inp, out, cw, cr, cost, z=0, ts=None, branch=None):
         if day == today and hourly is not None:
@@ -1244,6 +1277,10 @@ def build(cache, project_of, hourly=None, limit_est=None):
         b[2] += out
         b[3] += cw
         b[4] += cr
+        if inp + cw + cr > LONG_CONTEXT and cost:
+            lc = long_calls.setdefault((day, tool, sid), [0, 0.0])
+            lc[0] += 1
+            lc[1] += cost
         if cost is None:
             b[6] += 1
             unpriced.add(model)
@@ -1312,7 +1349,10 @@ def build(cache, project_of, hourly=None, limit_est=None):
         spawns.extend((sid, r) for r in data.get('spawns') or ())
         if data.get('headless') and not is_sub:
             heads[sid] = 'claude'
-        claude_hits.extend(ms for ms in (_iso_ms(x) for x in data.get('limitHits') or ()) if ms is not None)
+        for ms in (_iso_ms(x) for x in data.get('limitHits') or ()):
+            if ms is not None:
+                claude_hits.append(ms)
+                stops.append([int(ms), 'claude', sid, project])
 
     codex_files = codex_sources()
     live = set(codex_files)
@@ -1343,6 +1383,11 @@ def build(cache, project_of, hourly=None, limit_est=None):
         spawns.extend((sid, r) for r in data.get('spawns') or ())
         if data.get('headless') and not data.get('parent'):
             heads[sid] = 'codex'
+        stops.extend([int(ms), 'codex', sid, project] for ms in (_iso_ms(x) for x in data.get('limitHits') or ())
+                     if ms is not None)
+        for k, w in (data.get('windows') or {}).items():
+            if w[1] > windows.get(k, [0, -1])[1]:
+                windows[k] = w
 
     ag_files = antigravity_sources()
     live = {p for p, _ in ag_files}
@@ -1393,6 +1438,18 @@ def build(cache, project_of, hourly=None, limit_est=None):
         if est:
             limit_est.update(est)
 
+    if signals is not None:
+        # one stop per tool and quarter hour: several records note the same one
+        seen_stops, kept_stops = set(), []
+        for s in sorted(stops):
+            k = (s[1], s[0] // 900000)
+            if k not in seen_stops:
+                seen_stops.add(k)
+                kept_stops.append(s)
+        signals['stops'] = kept_stops
+        signals['long'] = [[k[0], k[1], k[2], v[0], round(v[1], 4)] for k, v in sorted(long_calls.items())]
+        signals['windows'] = [{'tool': 'codex', 'minutes': int(k.split(':')[0]), 'resetsAt': w[0], 'usedPercent': w[1]}
+                              for k, w in sorted(windows.items()) if w[0] <= time.time()]
     for p in [p for p in files if p not in alive]:   # e.g. renamed to .zst: the new file carries the same keys
         del files[p]
     rows = [[k[0], k[1], k[2], k[3], k[4], b[0], b[1], b[2], b[3], b[4], round(b[5], 6), b[6], k[5], k[6]]

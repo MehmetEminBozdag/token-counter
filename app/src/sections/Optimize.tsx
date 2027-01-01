@@ -7,6 +7,7 @@ import { ProjectName } from './Sessions'
 import { sessionsIn, wasteGroups } from '../lib/aggregate'
 import { compact, pct } from '../lib/format'
 import { has, t, tl } from '../lib/i18n'
+import { SignalPanels } from './Signals'
 
 export function wasteTitle(id: string, fallback: string): string {
   return has('w.' + id) ? t('w.' + id) : fallback
@@ -49,7 +50,8 @@ export function Optimize() {
         ]} />
         <span className="note">{analysed} / {sessions.length} {tl('sessions')} · {t('op.forks')}</span>
       </div>
-      {tab === 'waste' ? (
+      {tab === 'waste' ? (<>
+        <SignalPanels />
         <Panel title={`${groups.length} ${t('op.findings')}`} right={<span>{t('op.signal')}</span>} flush>
           {groups.length === 0 && <div className="empty">{t('none.period')}</div>}
           {groups.map(g => (
@@ -75,7 +77,7 @@ export function Optimize() {
             </div>
           ))}
         </Panel>
-      ) : (
+      </>) : (
         <Panel title={t('op.contextHeavy')} right={<span>{t('se.context.note')}</span>} flush>
           <div className="tbl-wrap">
             <DataTable rows={heavy} cols={cols} rowKey={x => x.s.id} initialSort={{ id: 'ctx', dir: 'desc' }}

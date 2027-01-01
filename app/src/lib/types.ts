@@ -184,7 +184,16 @@ export interface UsageSession { tool: Tool; project: string; title: string; star
   /** Claude sessions the app carried on in this one after compacting them (new session id, no copied lines). */
   continues?: string[] }
 
+export interface PastWindow { tool: 'claude' | 'codex'; minutes: number; resetsAt: number; usedPercent: number; estimated?: boolean }
+export interface Signals {
+  stops: [ms: number, tool: 'claude' | 'codex', session: string, project: string][]
+  /** requests sent with a very large context, per day, tool and session */
+  long: [day: string, tool: string, session: string, calls: number, usd: number][]
+  windows: PastWindow[]
+}
+
 export interface Usage {
+  signals?: Signals
   method: string
   columns: string[]
   rows: UsageRow[]

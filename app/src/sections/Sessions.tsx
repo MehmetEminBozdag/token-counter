@@ -13,6 +13,7 @@ import { AutoTag, LimitCards } from '../tray/Limits'
 import { familyOf, modelLabel, projectColor } from '../lib/models'
 import type { Session, Task } from '../lib/types'
 import { wasteTitle } from './Optimize'
+import { ContentSearch } from './ContentSearch'
 
 interface Item { session: Session; usd: number; tokens: number; requests: number; lastTs: number; activeSec: number
   /** conversations forked from this one (Claude app), listed in its detail; the row shows the family total */
@@ -36,6 +37,8 @@ export function Sessions() {
       ...(s.subs ?? []).map(c => [`${c.tool}:${c.id}`, c.state] as const)]),
   ), [liveSessions])
   const [q, setQ] = useState('')
+  const [searched, setSearched] = useState('') // words looked up inside the conversations
+  const search = () => { if (q.trim().length >= 2) setSearched(q.trim()) }
   const [filters, setFilters] = useState<Filters>(() => (focusProject ? { project: { kind: 'cat', values: [focusProject] } } : {}) as Filters)
   const [open, setOpen] = useState<string | null>(focus)
   const showFilters = useShowFilters()
@@ -140,7 +143,9 @@ export function Sessions() {
   return (
     <div className="body fill">
       <div className="row wrap toolbar">
-        <input className="search" placeholder={t('se.search')} value={q} onChange={e => setQ(e.target.value)} aria-label={t('se.search')} />
+        <input className="search" placeholder={t('se.search')} value={q} onChange={e => { setQ(e.target.value); if (!e.target.value) setSearched('') }}
+          onKeyDown={e => { if (e.key === 'Enter') search() }} aria-label={t('se.search')} />
+        <button className="btn" disabled={q.trim().length < 2} onClick={search}>{t('se.inside')} ↵</button>
         <select className="pop" value={projectSel} aria-label={t('project')} onChange={e => {
           const v = e.target.value
           setFilters(f => { const n = { ...f }; if (v) n.project = { kind: 'cat', values: [v] }; else delete n.project; return n })
@@ -151,7 +156,7 @@ export function Sessions() {
         {projectSel && <span className="chip"><i className="pdot" style={{ background: projectColor(projectSel) }} />{projectSel}
           <button aria-label={t('tbl.reset')} onClick={() => setFilters(f => { const n = { ...f }; delete n.project; return n })}>×</button></span>}
         {nFilters > 0 && <button className="link" onClick={() => setFilters({})}>{t('tbl.clear')} ({nFilters})</button>}
-        <span className="note">{shown.length} {tl('sessions')} · {usd(shown.reduce((a, x) => a + x.usd, 0))}</span>
+        {!searched && <span className="note">{shown.length} {tl('sessions')} · {usd(shown.reduce((a, x) => a + x.usd, 0))}</span>}
         <span className="sp" />
         <label className="switch" title={t('tbl.filtersHint')}>
           <input type="checkbox" checked={showFilters} onChange={e => setShowFilters(e.target.checked)} />
@@ -161,7 +166,7 @@ export function Sessions() {
       {liveSessions && liveSessions.some(s => s.limit) && (
         <div className="lim-main"><LimitCards list={liveSessions} limits={snap.limits} settings={resumeSettings} /></div>
       )}
-      <Panel flush>
+      {searched ? <ContentSearch query={searched} onClose={() => { setSearched(''); setQ('') }} /> : <Panel flush>
         <div className="tbl-wrap">
           <DataTable rows={items} cols={cols} rowKey={x => x.session.id} fixed resizeKey="sessions" filters={filters} onFilters={setFilters}
             initialSort={{ id: 'last', dir: 'desc' }}
@@ -169,7 +174,7 @@ export function Sessions() {
             renderOpen={x => <Family item={x} live={liveById} />}
             rowRef={x => (x.session.id === focus || [...x.forks, ...x.subs].some(f => f.session.id === focus) ? ref : undefined)} />
         </div>
-      </Panel>
+      </Panel>}
     </div>
   )
 }
