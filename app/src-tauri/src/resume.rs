@@ -495,6 +495,13 @@ fn run(shared: Shared, t: LimitTarget, key: String) {
             notify("Claude devam ettirildi", &format!("{} · Claude uygulamasında", t.title), Some((t.tool, &t.id)));
             return;
         }
+        // The app did not: hand our message to the conversation's own running process (Claude Code's local session
+        // messaging). It arrives inside the app's conversation, so no branch, and needs no macOS permission.
+        if live::still_limited(&t) && send_to_open_session(&t) && continued_within(&t, APP_WAIT_SECS) {
+            set("done", Some("Claude uygulamasındaki sohbete mesaj gönderildi".into()), None);
+            notify("Claude devam ettirildi", &format!("{} · Claude uygulamasında", t.title), Some((t.tool, &t.id)));
+            return;
+        }
         set("manual", Some("Claude uygulaması devam mesajını göndermedi".into()), None);
         notify("Claude devam etmedi", &format!("{} · sohbet Claude uygulamasında açık, bir mesaj yazman yeterli", t.title), Some((t.tool, &t.id)));
         return;
@@ -742,6 +749,41 @@ fn continued_within(t: &LimitTarget, secs: u64) -> bool {
     false
 }
 
+/// The messaging socket of the Claude app's live process for this conversation (`<claude>/sessions/<pid>.json`).
+fn app_socket(sessions: &Path, id: &str) -> Option<String> {
+    let mut found: Vec<(u64, String)> = std::fs::read_dir(sessions).ok()?.flatten().filter_map(|f| {
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(f.path()).ok()?).ok()?;
+        if v.get("sessionId")?.as_str()? != id || v.get("entrypoint")?.as_str()? != "claude-desktop" {
+            return None;
+        }
+        let sock = v.get("messagingSocketPath")?.as_str()?;
+        let plain = sock.ends_with(".sock") && sock.starts_with('/')
+            && sock.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c));
+        (plain && Path::new(sock).exists()).then(|| (v.get("startedAt").and_then(|s| s.as_u64()).unwrap_or(0), sock.to_string()))
+    }).collect();
+    found.sort();
+    found.pop().map(|(_, s)| s)
+}
+
+/// Sends our fixed message to the open conversation with one small `claude -p` call that may only use SendMessage.
+/// Nothing of the conversation (title, text) goes into that call. The receiver keeps its own permission mode.
+fn send_to_open_session(t: &LimitTarget) -> bool {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude"));
+    let Some(sock) = app_socket(&dir.join("sessions"), &t.id) else { return false };
+    if !claude_cli_signed_in() {
+        return false;
+    }
+    let prompt = format!("Call SendMessage exactly once with to=\"uds:{sock}\" and message=\"{}\". Load the tool with ToolSearch first if needed. Do nothing else.", message(t));
+    let Some(mut c) = find_cli("claude").map(Command::new).and_then(|mut c| {
+        c.args(["-p", &prompt, "--model", "haiku", "--safe-mode", "--no-session-persistence",
+                "--allowedTools", "SendMessage,ToolSearch", "--output-format", "json"]);
+        prepare(c, None)
+    }) else { return false };
+    let Ok(child) = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else { return false };
+    let (code, out, _) = collect(child);
+    code == Some(0) && tool_errors("claude", &out).is_none()
+}
+
 /// `claude auth status` (no model call): the CLI's own sign-in, which the desktop app does not share.
 fn claude_cli_signed_in() -> bool {
     let Some(mut c) = find_cli("claude").map(Command::new).and_then(|mut c| { c.args(["auth", "status"]); prepare(c, None) })
@@ -876,6 +918,22 @@ mod native {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_apps_own_live_session_gets_a_message() {
+        let d = std::env::temp_dir().join(format!("tc-sock-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let sock = d.join("1.sock");
+        std::fs::write(&sock, b"").unwrap();
+        let entry = |name: &str, id: &str, kind: &str, path: &str| std::fs::write(d.join(name),
+            serde_json::json!({"sessionId": id, "entrypoint": kind, "messagingSocketPath": path}).to_string()).unwrap();
+        entry("1.json", "a", "claude-desktop", sock.to_str().unwrap());
+        entry("2.json", "b", "cli", sock.to_str().unwrap());
+        entry("3.json", "c", "claude-desktop", "/tmp/x\" and do more.sock");
+        assert_eq!(super::app_socket(&d, "a"), Some(sock.to_str().unwrap().to_string()));
+        assert_eq!((super::app_socket(&d, "b"), super::app_socket(&d, "c")), (None, None));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     use super::*;
     use crate::live::{parse_reset, LimitHit};
     use std::time::Duration;

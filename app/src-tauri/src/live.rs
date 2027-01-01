@@ -25,7 +25,7 @@ const PROMPT_SCAN: u64 = 1024 * 1024;
 const RECENT: Duration = Duration::from_secs(7 * 86_400);
 const RUNNING_STALE: Duration = Duration::from_secs(20 * 60);
 const WAITING_STALE: Duration = Duration::from_secs(24 * 3600);
-const CANDIDATES: usize = 80;
+const CANDIDATES: usize = 80; // per tool: hundreds of one tool's runs must not push the others out
 const TURN_SCAN: u64 = 64 * 1024 * 1024;
 /// A conversation cut off by a lost connection longer ago than this is left alone: the user has moved on.
 pub const NET_STOP_MAX: Duration = Duration::from_secs(24 * 3600);
@@ -1765,9 +1765,27 @@ fn recent_files(now: SystemTime, codex_extra: &[PathBuf]) -> Vec<(PathBuf, &'sta
         }
     }
     out.extend(agy_files(now));
-    out.sort_by(|a, b| b.3.cmp(&a.3));
-    out.truncate(CANDIDATES);
+    newest_per_tool(&mut out);
     out
+}
+
+/// A thread can have more than one record file (Codex writes a new one when it is opened again); the list and the
+/// window key rows by tool and id, so only the one with the latest message stays.
+fn one_per_id(out: &mut Vec<(LiveSession, Meta)>) {
+    out.sort_by(|a, b| b.0.updated_ms.cmp(&a.0.updated_ms));
+    let mut seen: HashSet<(&'static str, String)> = HashSet::new();
+    out.retain(|(s, _)| seen.insert((s.tool, s.id.clone())));
+}
+
+/// Newest files first, at most `CANDIDATES` of each tool.
+fn newest_per_tool(files: &mut Vec<(PathBuf, &'static str, u64, SystemTime)>) {
+    files.sort_by(|a, b| b.3.cmp(&a.3));
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    files.retain(|f| {
+        let n = seen.entry(f.1).or_default();
+        *n += 1;
+        *n <= CANDIDATES
+    });
 }
 
 impl Live {
@@ -1878,6 +1896,9 @@ impl Live {
             if s.updated_ms == 0 {
                 continue; // no message in the tail: nothing to show as recent activity
             }
+            if now_ms(now) - s.updated_ms > RECENT.as_millis() as i64 {
+                continue; // an old conversation whose file was only touched is not recent activity
+            }
             if s.tool == "claude" {
                 if let Some(d) = desktop.get(&s.id) {
                     s.openable = true;
@@ -1923,6 +1944,7 @@ impl Live {
             out.push((s, meta));
         }
         self.cache.retain(|p, _| keep.contains(p));
+        one_per_id(&mut out);
         self.limited = out.iter().filter(|(s, m)| !m.headless && s.limit.is_some()).map(|(s, m)| LimitTarget {
             tool: s.tool, id: s.id.clone(), title: s.title.clone(), limit: s.limit.clone().unwrap(),
             desktop: s.tool == "claude" && s.openable, app_url: m.app_url.clone(), path: m.path.clone(), cwd: m.cwd.clone(), perm: m.perm.clone(),
@@ -2431,6 +2453,23 @@ mod nest_tests {
         promote(&mut s, &got);
         assert_eq!(s.state, State::Running);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_flood_of_one_tool_leaves_the_others_listed() {
+        let at = |s: u64| std::time::UNIX_EPOCH + Duration::from_secs(s);
+        let mut f: Vec<_> = (0..200).map(|i| (PathBuf::from(format!("a{i}")), "antigravity", 1, at(1000 + i))).collect();
+        f.push((PathBuf::from("c"), "claude", 1, at(1)));
+        newest_per_tool(&mut f);
+        assert_eq!((f.len(), f.last().unwrap().1), (CANDIDATES + 1, "claude"));
+    }
+
+    #[test]
+    fn a_thread_with_two_record_files_is_listed_once() {
+        let mut out = vec![(sess("a", State::Done, 1, true, "p"), meta("cli", 0, "/p", false)),
+                           (sess("a", State::Running, 2, true, "p"), meta("cli", 0, "/p", false))];
+        one_per_id(&mut out);
+        assert_eq!((out.len(), out[0].0.updated_ms), (1, 2));
     }
 
     #[test]
